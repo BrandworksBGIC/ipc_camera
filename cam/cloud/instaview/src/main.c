@@ -3,14 +3,20 @@
 #include <stdlib.h>
 #include <string.h>
 #include <signal.h>
+#include <time.h>
+#include <stdint.h>
 #include <sys/types.h>
 #include <sys/stat.h>
+
 #include "iv_types.h"
 #include "iv_callback_type.h"
 #include "iv_interface.h"
+
 #include "iv_error_code.h"
 #include "iv_log.h"
 #include "ipc_std.h"
+#include "ipc_time.h"
+#include "ipc_rtc.h"
 #include "ipc_iv_queue.h"
 #include "device.h"
 #include "ipc_handler.h"
@@ -55,6 +61,23 @@ void *ipc_global_timer_pool(void)
 static u8 _g_has_wifi = 0;
 u8 _g_net_conn_status = 0;
 static u8 _g_has_tfcard = 0;
+
+enum {
+    IPC_IV_VALID_TIME_UTC = 1687690346,
+};
+
+#ifdef INSTAVIEW_PRODUCT_4G
+/* The 4G library exports this entry point without a declaration in its header. */
+extern int iv_sdk_4g_start_pair(void);
+
+static u8 _is_4g_device(void)
+{
+    ipc_wireless_info_t *info = ipc_wireless_info_get();
+
+    return info != NULL && strcmp(info->type, "4G") == 0;
+}
+#endif
+
 void set_tfcard_format_status(u8 status);
 u8 get_tfcard_format_status(void);
 
@@ -266,21 +289,156 @@ int MFG_ResetButtonInit_Callback()
     return 0;
 }
 
+static int MFG_SyncTime_Callback(long long timestamp_ms)
+{
+    printf("sync time: %lld\n", timestamp_ms);
+
+    long long time_utc = timestamp_ms / 1000;
+    if (time_utc < IPC_IV_VALID_TIME_UTC || time_utc > UINT32_MAX) {
+        printf("sync time invalid:%lld\n", time_utc);
+        return -1;
+    }
+
+    ipc_set_ts((u32)time_utc);
+    return ipc_rtc_set_time() == IPC_SUCCESS ? 0 : -1;
+}
+
+static int MFG_SetPairingStatus_Callback(E_PAIRING_STATUS state)
+{
+    printf("%s:%d\n", __func__, state);
+
+    return 0;
+}
+
+static int MFG_SetTZ_Callback(const char *tz)
+{
+    printf("%s:%s\n", __func__, tz != NULL ? tz : "");
+
+    return 0;
+}
+
+#ifdef INSTAVIEW_PRODUCT_4G
+static int MFG_Get4GInfo_Callback(Mfg4gInfo *info)
+{
+    if (info == NULL || !_is_4g_device()) {
+        return -1;
+    }
+
+    ipc_4g_info_t ipc_4g_info = {0};
+    if (ipc_4g_module_info_get(&ipc_4g_info) != IPC_SUCCESS) {
+        return -1;
+    }
+
+    memset(info, 0, sizeof(*info));
+    snprintf(info->iccid, sizeof(info->iccid), "%s", ipc_4g_info.iccid);
+    snprintf(info->imei, sizeof(info->imei), "%s", ipc_4g_info.imei);
+    MFG_GetWifiIPAddress(info->ipaddr, sizeof(info->ipaddr));
+
+    return 0;
+}
+
+static E_4G_NET_STATUS MFG_Check4gNetState_Callback()
+{
+    if (!_is_4g_device()) {
+        return NET_UNLINKED;
+    }
+
+    return _g_net_conn_status == 1 ? NET_LINKED : NET_UNLINKED;
+}
+
+static void _4g_pair_reset_button_process(s32 key_value)
+{
+    enum {
+        RESET_KEY_PRESS_VALUE = 0,
+        RESET_KEY_RELEASE_VALUE = 1,
+        RESET_KEY_SHORT_PRESS_TMS = 1000,
+        RESET_KEY_PAIR_INTERVAL_TMS = 1000,
+    };
+
+    static s32 last_key_value = RESET_KEY_RELEASE_VALUE;
+    static u8 reset_count = 0;
+    static u64 press_time = 0;
+    static u64 last_release_time = 0;
+
+    u64 now = ipc_mono_tms();
+
+    if (key_value == RESET_KEY_PRESS_VALUE && last_key_value != RESET_KEY_PRESS_VALUE) {
+        press_time = now;
+    } else if (key_value == RESET_KEY_RELEASE_VALUE && last_key_value == RESET_KEY_PRESS_VALUE) {
+        if (press_time > 0 && now - press_time < RESET_KEY_SHORT_PRESS_TMS) {
+            if (last_release_time == 0 || now - last_release_time <= RESET_KEY_PAIR_INTERVAL_TMS) {
+                reset_count++;
+            } else {
+                reset_count = 1;
+            }
+
+            last_release_time = now;
+
+            if (reset_count > 1) {
+                reset_count = 0;
+                last_release_time = 0;
+                u8 is_4g = _is_4g_device();
+
+                printf("reset double click, is_4g:%d\n", is_4g);
+                if (!is_4g) {
+                    return;
+                }
+
+                if (_g_net_conn_status != 1) {
+                    printf("4g pair skipped: network not linked\n");
+                    return;
+                }
+
+                printf("4g pair trigger by reset double click\n");
+                iv_sdk_4g_start_pair();
+            }
+        } else {
+            reset_count = 0;
+            last_release_time = 0;
+        }
+
+        press_time = 0;
+    } else if (last_release_time > 0 && now - last_release_time > RESET_KEY_PAIR_INTERVAL_TMS) {
+        reset_count = 0;
+        last_release_time = 0;
+    }
+
+    last_key_value = key_value;
+}
+
+static void _cb_button_trigger(vptr usr_args, ipc_button_type_e button, u8 hold_on, u32 tms)
+{
+    (void)usr_args;
+
+    if (button != IPC_BUTTON_RESET) {
+        return;
+    }
+
+    if (!hold_on && tms < 1000) {
+        _4g_pair_reset_button_process(0);
+        _4g_pair_reset_button_process(1);
+    }
+}
+#endif
+
 int MFG_ResetButtonReadValue_callback()
 {
     s32 ret = -1;
     IPC_IO_VALUE_TYPE value = 0;
+    s32 key_value = 1;
     ret = ipc_plat_api(0)->io_read(IPC_IO_NAME_RESET_BUTTON, &value);
-    if(ret < 0)
+    if (ret < 0)
     {
         return ret;
     }
     if (value == IPC_IO_VALUE_IS_ACTIVE)
     {
-        return 0;
-    }else{
-        return 1;
+        key_value = 0;
+    } else {
+        key_value = 1;
     }
+
+    return key_value;
 }
 
 static void _net_event(ipc_net_event_e event)
@@ -317,10 +475,34 @@ static void _net_event(ipc_net_event_e event)
         {
             break;
         }
+#ifdef INSTAVIEW_PRODUCT_4G
+        case IPC_NET_EVENT_4G_NO_SIM_CARD:
+            _g_net_conn_status = 0;
+            break;
+        case IPC_NET_EVENT_4G_CONNECT_SUCCESS:
+        case IPC_NET_EVENT_4G_RECONNECT:
+            _g_net_conn_status = 1;
+            break;
+        case IPC_NET_EVENT_4G_CONNECT_FAILED:
+            _g_net_conn_status = 0;
+            break;
+#endif
         default:
             break;
     }
 }
+
+#ifdef INSTAVIEW_PRODUCT_4G
+static void _wireless_signal(ipc_wireless_module_e module, s32 rssi)
+{
+    if (module != WIRELESS_MODULE_4G) {
+        return;
+    }
+
+    ipc_iv_4g_set_rssi(rssi);
+    printf("4g signal: module[%d], rssi[%d]\n", module, rssi);
+}
+#endif
 
 
 static int MFG_StartLightFlash_Callback()
@@ -394,6 +576,9 @@ static void init_callback_functions()
     callback_functions.MFG_SystemReset_Callback         = MFG_SystemReset_callback;
     callback_functions.MFG_ResetButtonReadValue_Callback= MFG_ResetButtonReadValue_callback;
     callback_functions.MFG_ResetButtonInit_Callback     = MFG_ResetButtonInit_Callback;
+    callback_functions.MFG_SyncTime_Callback            = MFG_SyncTime_Callback;
+    callback_functions.MFG_SetPairingStatus_Callback    = MFG_SetPairingStatus_Callback;
+    callback_functions.MFG_SetTZ_Callback               = MFG_SetTZ_Callback;
     callback_functions.MFG_LedInit_Callback             = MFG_LedInit_callback;
     callback_functions.MFG_LedSetColor_Callback         = MFG_LedSetColor_Callback;
     //----video----//
@@ -422,6 +607,11 @@ static void init_callback_functions()
     callback_functions.MFG_GetWifiLinkStatus_Callback   = MFG_GetWifiLinkStatus;
     callback_functions.MFG_GetIPAddress_Callback        = MFG_GetWifiIPAddress;
     callback_functions.MFG_GetWifiRSSI_Callback         = MFG_GetWifiRSSI_Callback;
+#ifdef INSTAVIEW_PRODUCT_4G
+    //----4G----//
+    callback_functions.MFG_Get4GInfo_Callback           = MFG_Get4GInfo_Callback;
+    callback_functions.MFG_Check4gNetState_Callback     = MFG_Check4gNetState_Callback;
+#endif
 
     //---event callbacks---//
     callback_functions.MFG_Snapshot_Callback            = MFG_Snapshot_callback;
@@ -468,7 +658,11 @@ static void init_callback_functions()
     callback_functions.MFG_OtaDownloadFailed_Callback   = MFG_OtaDownloadFailed_callback;
     callback_functions.MFG_SDCardFormat_Callback        = MFG_SDCardFormat;
     callback_functions.MFG_SDCardMountStatus_Callback   = MFG_SDCardMountStatus;
-    callback_functions.MfgEnableBluetooth_Callback      = NULL; //MFG_EnableBluetooth;
+#ifdef INSTAVIEW_PRODUCT_4G
+    callback_functions.MfgEnableBluetooth_Callback      = NULL;
+#else
+    callback_functions.MfgEnableBluetooth_Callback      = MFG_EnableBluetooth;
+#endif
     callback_functions.MFG_PtzSetPvcMode_Callback       = MFG_PtzSetPvcMode;
 
     callback_functions.MFG_SetFloodLightMode_Callback   = MFG_SetFloodLightMode;
@@ -517,9 +711,11 @@ s32 ipc_middleware_main_process(pv8 ipc_version)
     /* signal handling */
     signal(SIGPIPE, SIG_IGN);
     clog_init("main", "instaview main process");
+    printf("InstaView build product: %s\n", INSTAVIEW_PRODUCT_NAME);
     atexit(exitHandler);
     SignalRegister();
 
+    ipc_rtc_init();
 
     ret = ipc_tfcard_monitor_init(_tfcard_monitor_event); // TODO
     if (ret < 0) {
@@ -542,6 +738,7 @@ s32 ipc_middleware_main_process(pv8 ipc_version)
         }
     }
     sleep(1);
+
     printf("=====device_id:%llu====\r\n",ipc_info->device_id);
 
     ipc_decrypt_exinfo_p cloud_info = ipc_decrypt_exinfo();
@@ -572,6 +769,13 @@ s32 ipc_middleware_main_process(pv8 ipc_version)
     if (ret < 0) {
         return ret;
     }
+#ifdef INSTAVIEW_PRODUCT_4G
+    ipc_wireless_signal_cb(_wireless_signal);
+    ret = ipc_button_monitor_init(_cb_button_trigger, NULL);
+    if (ret < 0) {
+        return ret;
+    }
+#endif
 
     ipc_mpp_set_speaker_volume(ipc_iv_device_get_spk_vol(), -1);
 

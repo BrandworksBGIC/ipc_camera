@@ -1,0 +1,6 @@
+{
+  "product": "4g",
+  "sdk_version": "v1.6.2_f6a3ee1c",
+  "library": "sdk_lib/libhome_security_sdk.so",
+  "library_sha256": "c3139565800644aea8262237897b96476a4a59113b105d65ff1d3a7423cf3cd2"
+}

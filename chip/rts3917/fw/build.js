@@ -24,6 +24,7 @@ function parseArgs() {
     const result = {
         wifi: '8188fu',                         // default wifi chip
         mainChip: 'rts3917n',                   // default main chip
+        product: 'wifi',
         // Enable with: jmake -mode debug -- --instaview-abort-diagnostics
         instaviewAbortDiagnostics: false        // opt-in abort/assert diagnostics
     };
@@ -35,6 +36,8 @@ function parseArgs() {
             result.mainChip = arg.split('=')[1];
         } else if (arg.startsWith('chip=')) {
             result.mainChip = arg.split('=')[1];
+        } else if (arg.startsWith('product=') || arg.startsWith('--product=')) {
+            result.product = arg.split('=')[1].toLowerCase();
         } else if (arg === '--instaview-abort-diagnostics'
                    || arg === 'instaview_abort_diagnostics=1'
                    || arg === 'instaview_abort_diagnostics=true') {
@@ -42,6 +45,9 @@ function parseArgs() {
         }
     }
 
+    if (!['wifi', '4g'].includes(result.product)) {
+        throw new Error('Invalid product. Use jmake product=wifi or jmake product=4g.');
+    }
     return result;
 }
 
@@ -50,7 +56,7 @@ const buildConfig = parseArgs();
 const sdkOutDir = `${sdkDir}/out/${buildConfig.mainChip}_base`;
 config.set('kernelDir', `${sdkOutDir}/build/linux-custom/`);
 config.set('libkcapi', `${sdkOutDir}/build/libkcapi1-1.2.0/`);
-console.log(`Building for chip: ${buildConfig.mainChip}, wifi: ${buildConfig.wifi}`);
+console.log(`Building for chip: ${buildConfig.mainChip}, product: ${buildConfig.product}, wifi: ${buildConfig.wifi}`);
 
 // Version and timestamp
 function generateVersion() {
@@ -74,9 +80,10 @@ config.set('cloud', cloud);
 config.set('platform','rts3917');
 config.set('ipc_version', version);
 config.set('instaview_abort_diagnostics', buildConfig.instaviewAbortDiagnostics);
+config.set('instaview_product', buildConfig.product);
 
 const buildStateFile = path.resolve('build', '.last_successful_config');
-const buildVariant = `${path.basename(sdkDir)}:${buildConfig.mainChip}:${buildConfig.wifi}`;
+const buildVariant = `${path.basename(sdkDir)}:${buildConfig.mainChip}:${buildConfig.wifi}:${buildConfig.product}`;
 const lastBuildVariant = fs.existsSync(buildStateFile) ? fs.readFileSync(buildStateFile, 'utf8').trim() : '';
 if (lastBuildVariant !== buildVariant) {
     config.set('rebuild', true);
@@ -216,9 +223,11 @@ function buildFirmwarePackage() {
         console.warn("Warning: Failed to remove mac80211.ko file (file may not exist)");
     }
 
-    console.log("Removing bluetooth.ko file from tempAppDir/rt/...");
-    if (!shell.run(`find ${tempAppDir}/rt/ -name "bluetooth.ko" -exec rm {} \\;`)) {
-        console.warn("Warning: Failed to remove bluetooth.ko file (file may not exist)");
+    if (buildConfig.product === '4g') {
+        console.log("Removing bluetooth.ko file from 4G firmware...");
+        if (!shell.run(`find ${tempAppDir}/rt/ -name "bluetooth.ko" -exec rm {} \\;`)) {
+            console.warn("Warning: Failed to remove bluetooth.ko file (file may not exist)");
+        }
     }
 
     // Copy AI plugin (local file, use shell.run)
@@ -317,7 +326,7 @@ nor\t/dev/mtdblock6\t/conf\tjffs2\trw\tdefaults
 
 function createFirmwarePackageWrapper() {
     // Create package with the selected partition table
-    const outputDir = `out/${chipName}_${cloud}_sign_${version}`;
+    const outputDir = `out/${chipName}_${cloud}_${buildConfig.product}_sign_${version}`;
     createFirmwarePackage(chipName, version, outputDir);
 }
 

@@ -49,6 +49,10 @@ echo 0 >/proc/sys/kernel/printk
 
 dmsetup info -c
 
+if [ -d /app/firmware ] && [ ! -e /tmp/firmware ] && [ ! -L /tmp/firmware ]; then
+    ln -s /app/firmware/ /tmp/firmware
+fi
+
 cp /app/bin/daemon /tmp/
 chmod +x /tmp/daemon
 /tmp/daemon @ipc

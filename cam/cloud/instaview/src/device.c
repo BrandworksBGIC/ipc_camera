@@ -24,6 +24,11 @@
 #include "ipc_iv_ble.h"
 
 extern u8 _g_net_conn_status;
+#ifdef INSTAVIEW_PRODUCT_4G
+static s32 _g_4g_rssi = 0;
+static u8 _g_4g_rssi_valid = 0;
+#endif
+
 static struct {
     s32 flip_status;
     s32 ircut_status;
@@ -37,6 +42,21 @@ static struct ipc_bitrate_adjust adjust = {
     .expect_bitrate = 1024,
     .net_type       = 0,
 };
+
+#ifdef INSTAVIEW_PRODUCT_4G
+static u8 _is_4g_device(void)
+{
+    ipc_wireless_info_t *info = ipc_wireless_info_get();
+
+    return info != NULL && strcmp(info->type, "4G") == 0;
+}
+
+void ipc_iv_4g_set_rssi(s32 rssi)
+{
+    _g_4g_rssi = rssi;
+    _g_4g_rssi_valid = 1;
+}
+#endif
 
 int MFG_GetPrebultInfo(char* device_id, const int device_id_max_size, char* access_key,
                        const int access_key_max_size) // get basic parameters, mainly fps and resolution, others seem unused
@@ -369,6 +389,9 @@ E_WIFI_STATUS MFG_GetWifiLinkStatus() // get wifi status, obtained based on prev
     E_WIFI_STATUS status = WIFI_NOTCONFIG;
 
     if (_g_net_conn_status == 1) {
+#ifndef INSTAVIEW_PRODUCT_4G
+        ipc_iv_ble_uninit();
+#endif
         status = WIFI_LINKED;
     } else if (_g_net_conn_status == 0) {
         status = WIFI_UNLINKED;
@@ -389,6 +412,21 @@ int MFG_GetWifiRSSI_Callback(char* rssi, const int size)
     if (rssi == NULL || size <= 0) {
         return -1;
     }
+
+#ifdef INSTAVIEW_PRODUCT_4G
+    if (_is_4g_device()) {
+        if (!_g_4g_rssi_valid) {
+            printf("Get 4G RSSI failed: signal not ready\n");
+            return -1;
+        }
+
+        s32 rssi_4g = -90 + _g_4g_rssi * 50 / 31;
+        snprintf(rssi, size, "%d", rssi_4g);
+        printf("Get 4G RSSI: %s dBm\n", rssi);
+
+        return 0;
+    }
+#endif
 
     char command[128];
     snprintf(command, sizeof(command), "iwconfig %s", WLAN_DEV);
@@ -971,6 +1009,26 @@ int MFG_PlayAacAudiofile(E_AUDIO_FILE_NAME file) // audio file playback list, pl
         case E_AUDIO_FILE_INTRUDER_SIREN_COMMON:
             ipc_mpp_play("intruder_siren_common", 1, &play);
             break;
+#ifdef INSTAVIEW_PRODUCT_4G
+        case E_AUDIO_FILE_4G_NET_SUCCESS:
+            ipc_mpp_play("4Gok", 1, &play);
+            break;
+        case E_AUDIO_FILE_4G_NET_FAILED:
+            ipc_mpp_play("4Gfail", 1, &play);
+            break;
+        case E_AUDIO_FILE_4G_NET_CONNECTING:
+            ipc_mpp_play("camera_connecting_to_internet", 1, &play);
+            break;
+        case E_AUDIO_FILE_4G_SIM_NO_FOUND:
+            ipc_mpp_play("sim_not_found", 1, &play);
+            break;
+        case E_AUDIO_FILE_4G_READY_PAIRING:
+            ipc_mpp_play("camera_ready", 1, &play);
+            break;
+        case E_AUDIO_FILE_REBOOT:
+            ipc_mpp_play("camera_reboot", 1, &play);
+            break;
+#endif
         default:
             break;
     }

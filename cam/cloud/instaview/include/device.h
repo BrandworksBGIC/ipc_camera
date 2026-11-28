@@ -67,4 +67,7 @@ int MFG_TrackSetConfig_callback(MfgTrackConfig *config);
 int MFG_PtzSetPvcMode(int enable);
 int MFG_SetFloodLightMode(E_FLOOD_LIGHT_MODE flood_light_mode);
 int MFG_SetSecurityLightMode(E_SECURITY_LIGHT_MODE security_light_mode);
+#ifdef INSTAVIEW_PRODUCT_4G
+void ipc_iv_4g_set_rssi(s32 rssi);
+#endif
 #endif

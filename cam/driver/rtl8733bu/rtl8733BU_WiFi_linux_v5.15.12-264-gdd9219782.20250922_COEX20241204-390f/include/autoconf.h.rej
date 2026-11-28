@@ -1,0 +1,14 @@
+--- a/include/autoconf.h
++++ b/include/autoconf.h
+@@ -209,9 +209,9 @@
+ 	#endif
+ 
+ 	#ifdef CONFIG_LPS
+-		#define CONFIG_CHECK_LEAVE_LPS
++		/*#define CONFIG_CHECK_LEAVE_LPS*/
+ 		#ifndef CONFIG_PLATFORM_INTEL_BYT
+-		#define CONFIG_LPS_SLOW_TRANSITION
++		/*#define CONFIG_LPS_SLOW_TRANSITION*/
+ 		#endif /* !CONFIG_PLATFORM_INTEL_BYT */
+ 	#endif
+ 

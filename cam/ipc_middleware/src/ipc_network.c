@@ -2432,6 +2432,49 @@ void ipc_wireless_signal_cb(ipc_wireless_signal_f f_wireless_signal)
     }
 }
 
+static s32 _parse_4g_imei(pcv8 response, pv8 imei, s32 imei_size)
+{
+    if (response == NULL || imei == NULL || imei_size <= 0) {
+        return IPC_INVALID_ARGS;
+    }
+
+    imei[0] = '\0';
+
+    pcv8 start = strchr(response, '"');
+    if (start != NULL) {
+        pcv8 end = strchr(start + 1, '"');
+        if (end != NULL && end > start + 1) {
+            s32 len = end - start - 1;
+            snprintf(imei, imei_size, "%.*s", len, start + 1);
+            return IPC_SUCCESS;
+        }
+    }
+
+    for (pcv8 pos = response; *pos != '\0'; pos++) {
+        if (*pos < '0' || *pos > '9') {
+            continue;
+        }
+
+        pcv8 digit_start = pos;
+        s32 digit_len = 0;
+        while (pos[digit_len] >= '0' && pos[digit_len] <= '9') {
+            digit_len++;
+        }
+
+        if (digit_len >= 14 && digit_len <= 16) {
+            snprintf(imei, imei_size, "%.*s", digit_len, digit_start);
+            return IPC_SUCCESS;
+        }
+
+        pos += digit_len;
+        if (*pos == '\0') {
+            break;
+        }
+    }
+
+    return IPC_FAILED;
+}
+
 static s32 _eg91_info_get(s32 uart_fd, ipc_4g_info_p info)
 {
     v8 recbuf[256] = { 0 };
@@ -2454,8 +2497,9 @@ static s32 _eg91_info_get(s32 uart_fd, ipc_4g_info_p info)
         goto INFO_GET_EXIT;
     }
 
-    // coverity[DC.STRING_BUFFER:SUPPRESS] - sscanf parsing of controlled buffer
-    sscanf(recbuf, "%*s%*s \"%[^\"]", info->imei);
+    if (_parse_4g_imei(recbuf, info->imei, sizeof(info->imei)) != IPC_SUCCESS) {
+        ipcwarn("Parse IMEI failed\n");
+    }
     ipcwarn("IMEI: %s\n", info->imei);
 
     sendbuf = "ATI\r\n";
@@ -2554,7 +2598,9 @@ static s32 _LE370_info_get(s32 uart_fd, ipc_4g_info_p info)
         goto INFO_GET_EXIT;
     }
 
-    sscanf(recbuf, "%*s%*s \"%[^\"]", info->imei);
+    if (_parse_4g_imei(recbuf, info->imei, sizeof(info->imei)) != IPC_SUCCESS) {
+        ipcwarn("Parse IMEI failed\n");
+    }
     ipcwarn("IMEI: %s\n", info->imei);
 
     sendbuf = "ATI\r\n";
