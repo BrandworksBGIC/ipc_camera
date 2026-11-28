@@ -299,6 +299,13 @@ static IPRT_SENSOR_INFO_S _g_sensor_table[] = {
       .main_height   = 1296,
       .sub_width     = 640,
       .sub_height    = 360 },
+    { .sensor_name   = "sc2332_mipi",
+      .sensor_width  = 1920,
+      .sensor_height = 1080,
+      .main_width    = 1920,
+      .main_height   = 1080,
+      .sub_width     = 640,
+      .sub_height    = 360 },
 };
 
 static const s32 _g_sensor_table_count = sizeof(_g_sensor_table) / sizeof(_g_sensor_table[0]);
