@@ -1,0 +1,14 @@
+#include "rts3917n_evb_ipc_16m.dts"
+
+/ {
+	model = "RTS3917A IPC 16M";
+	compatible = "realtek,rts3917a_evb", "realtek,rts3917";
+};
+
+&pinctrl {
+	i2c0_default_mode: i2c0_default {
+		default_mux {
+			groups = "i2c0grp";
+		};
+	};
+};

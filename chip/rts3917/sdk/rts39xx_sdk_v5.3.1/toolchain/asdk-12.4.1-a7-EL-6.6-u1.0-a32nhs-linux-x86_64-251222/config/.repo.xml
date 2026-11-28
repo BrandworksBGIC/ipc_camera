@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<manifest>
+<remote fetch="ssh://ctcsoc.rtkbf.com:29418/" name="origin" />
+<default remote="origin" revision="master" />
+<project name="kernel" upstream="kernel" revision="2a8ac20032f9b298cd4c071da819f0d1e845358a" />
+<project name="uclibc" upstream="uclibc" revision="27373b0158b8782105cc65be52634a83e3db9cd0" />
+<project name="gnulib" upstream="gnulib" revision="ce79d43ed3429ab8846f9fbf6d2b221703cc8e79" />
+<project name="libtirpc" upstream="libtirpc" revision="928a9c6c831486d137b495a2ad3f66829a5801d5" />
+<project name="rpcsvc_proto" upstream="rpcsvc_proto" revision="754fb056074d46afe1dc1ee3724eae14084af6f2" />
+<project name="wrapper" upstream="wrapper" revision="302faa5ad0ced935a2d0485be7527c8f8b79ca56" />
+<project name="monitor/linux/x86_64" upstream="monitor/linux/x86_64" revision="38efdaa2b6f91773c69faaaff5415ad08b9369fc" />
+<project name="monitor/windows/x86_64" upstream="monitor/windows/x86_64" revision="de10cd770f948848c7d55c70bb271d1a6e330290" />
+<project name="monitor/darwin/x86_64" upstream="monitor/darwin/x86_64" revision="6c53ee763e13234e8ef595bfdfd29bd05a4634e8" />
+<project name="monitor/darwin/arm64" upstream="monitor/darwin/arm64" revision="48540878d9f9dd9e7122b75900952ca63fefc931" />
+</manifest>

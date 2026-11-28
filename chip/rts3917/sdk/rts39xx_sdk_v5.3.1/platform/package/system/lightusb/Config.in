@@ -1,0 +1,11 @@
+config BR2_PACKAGE_LIGHTUSB
+	select BR2_PACKAGE_RTSTREAM
+	select BR2_PACKAGE_RTSTREAM_VIDEO
+	select BR2_PACKAGE_RTSTREAM_H26X
+	select BR2_PACKAGE_RTSTREAM_MJPEG
+	select BR2_PACKAGE_MTD
+	select BR2_PACKAGE_LIBSYSCONF
+	bool "lightusb"
+	default n
+	help
+	  reference design of usb_multi

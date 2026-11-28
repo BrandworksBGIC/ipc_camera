@@ -1,0 +1,1 @@
+	ldso/ldso/ldso.oS ldso/ldso/dl-vdso.oS ldso/ldso/arm/aeabi_read_tp.oS ldso/ldso/arm/resolve.oS

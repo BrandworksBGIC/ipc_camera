@@ -1,0 +1,11 @@
+--- live/liveMedia/ServerMediaSession.cpp	2021-05-03 21:42:11.000000000 +0800
++++ live_new/liveMedia/ServerMediaSession.cpp	2025-10-23 13:58:18.340416430 +0800
+@@ -271,7 +271,7 @@
+ 
+     char const* const sdpPrefixFmt =
+       "v=0\r\n"
+-      "o=- %ld%06ld %d IN %s %s\r\n"
++      "o=- %lld%06lld %d IN %s %s\r\n"
+       "s=%s\r\n"
+       "i=%s\r\n"
+       "t=0 0\r\n"

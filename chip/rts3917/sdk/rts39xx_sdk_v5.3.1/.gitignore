@@ -1,0 +1,22 @@
+*.o.cmd
+.*.cmd
+*.o.d
+built-in.a
+.built-in.a.cmd
+modules.builtin
+modules.order
+*.o
+.*.ko.cmd
+*.mod
+*.mod.c
+out
+dl
+# Keep vendor sources and toolchain startup objects visible to Git.
+!buildroot-dist/docs/
+!toolchain/**/docs/
+!platform/source/bootloader/uboot-2023.01/doc/build/
+!platform/source/kernel/linux-6.6/tools/build/
+!buildroot-dist/package/skeleton-init-openrc/skeleton/var/tmp
+!buildroot-dist/package/skeleton-init-sysv/skeleton/var/tmp
+!buildroot-dist/system/skeleton/tmp/
+!toolchain/**/*.o

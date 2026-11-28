@@ -1,0 +1,8 @@
+config BR2_PACKAGE_KMOD_RTL8733BU_BT
+	bool "Realtek RTL8733BU_BT USB Bluetooth"
+	depends on BR2_LINUX_KERNEL
+	help
+	  realtek rtl8733bu_bt usb bluetooth card driver
+
+comment "kmod_rtl8733bu_bt needs a Linux kernel to be built"
+	depends on !BR2_LINUX_KERNEL
