@@ -2400,11 +2400,11 @@ s32 ipc_plat_video_recv_frame(s32 channel, ipc_plat_recv_frame_cb_f cb, vptr __u
 #if IPC_VIDEO_FRAME_DEBUG
     if ((IPC_VIDEO_CHN_MAIN == channel) && (buffer->flags & RTSTREAM_PKT_FLAG_KEY)) {
         IPC_VIDEO_PRINT(
-            "[%ld]main channel I Frame size: %d, frame_idx: %d\n", time(NULL), buffer->bytesused, buffer->frame_idx);
+            "[%lld]main channel I Frame size: %d, frame_idx: %d\n", (long long)time(NULL), buffer->bytesused, buffer->frame_idx);
         // hex_dump(buffer->vm_addr, 300, "IFrame");
     } else if ((IPC_VIDEO_CHN_SUB == channel) && (buffer->flags & RTSTREAM_PKT_FLAG_KEY)) {
         IPC_VIDEO_PRINT(
-            "[%ld]sub channel I Frame size: %d, frame_idx: %d\n", time(NULL), buffer->bytesused, buffer->frame_idx);
+            "[%lld]sub channel I Frame size: %d, frame_idx: %d\n", (long long)time(NULL), buffer->bytesused, buffer->frame_idx);
         // hex_dump(buffer->vm_addr, 300, "IFrame");
     }
 

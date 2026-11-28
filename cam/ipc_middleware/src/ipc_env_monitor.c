@@ -156,7 +156,7 @@ static void _wait_ae_to_stable(void)
     u32 ae_array[5] = { 0 };
     s32 offset      = 0;
 
-    ipcdebug("1%s:%d:%ld\n", __FUNCTION__, __LINE__, time(NULL));
+    ipcdebug("1%s:%d:%lld\n", __FUNCTION__, __LINE__, (long long)time(NULL));
     // Break out of the loop on timeout or external mode change
     for (i = 0; i < 30 && _gh_status->full_color_mode_flag > 0; i++) {
         ipc_plat_api(0)->video_ctrl(0, IPC_VIDEO_CTRL_CMD_GET_AE_EXP_STATUS, &status);
@@ -179,7 +179,7 @@ static void _wait_ae_to_stable(void)
             ipcdebug("3%s:%d:%u:%u:%d\n", __FUNCTION__, __LINE__, sum, status.ev, abs(sum - (int)status.ev));
 
             if (abs(sum - (int)status.ev) <= (sum / 1000)) {
-                ipcdebug("2%s:%d:%ld\n", __FUNCTION__, __LINE__, time(NULL));
+                ipcdebug("2%s:%d:%lld\n", __FUNCTION__, __LINE__, (long long)time(NULL));
                 break;
             }
         }

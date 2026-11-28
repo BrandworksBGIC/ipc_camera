@@ -5,7 +5,7 @@ rtl8188.setTargetType('void')
 
 // Get base directory
 
-const baseDir = path.resolve('.','../../../chip/rts3917/sdk/rts39xx_sdk_v5.3/platform/source/drivers/wifi/rtl8188ftv/');
+const baseDir = path.resolve('.','../../../chip/rts3917/sdk/rts39xx_sdk_v5.3.1/platform/source/drivers/wifi/rtl8188ftv/');
 
 // Get configuration
 const kernelDir = config.get('kernelDir');

@@ -1,5 +1,5 @@
 NAME=Buildroot
-VERSION=-gddce188df-dirty
+VERSION=-g67cd361781-dirty
 ID=buildroot
 VERSION_ID=2025.02.1
 PRETTY_NAME="Buildroot 2025.02.1"

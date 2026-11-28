@@ -33,39 +33,18 @@ cd tools
 cd -
 # The above script only needs to be executed for the first time.
 
-cd chip/rts3917/sdk/rts39xx_sdk_v5.3/
-
-./launch.sh 
-# select rts3917n_base_defconfig and default name
-
-cd -
-cd chip/rts3917/sdk/rts39xx_sdk_v5.3/out/rts3917n_base
-
-#if can`t link ram_init try  mkdir build/uboot-custom/ram_init and run again# if can`t link ram_init try  mkdir build/uboot-custom/ram_init and run again
-make secure_boot M=1  # build once, every time run this , need rerun get_hash.sh
-cd -
-
-cd chip/rts3917/build_security_image/public_key
-
-./get_hash.sh # this will copy public key for kernel
-cd -
-
-cd chip/rts3917/sdk/rts39xx_sdk_v5.3/out/rts3917n_base
-
-make
-cd -
-
-# When compiling for the first time, you need to recompile u-boot and the kernel twice as previously done.
 ```
 
-# now will finish uboot and kernel build
+From the repository root, run the RTS3917N build entry point. It configures
+Realtek SDK 5.3.1, prepares the public keys, builds the SDK, and packages the firmware.
 
-# build firmware
+```shell
+./make_rts3917n.sh
+```
+
+To repackage firmware using an existing SDK build:
 
 ```shell
 cd chip/rts3917/fw
-
 jmake
 ```
-
-Then after following the above steps, manually run the contents of make_rts3917n.sh again in the terminal, and afterwards you only need to run make_rts3917n.sh for compilation.

@@ -14,7 +14,7 @@ export need_encrypt=$3
 export LD_LIBRARY_PATH=${LD_LIBRARY_PATH}:$(pwd)/host_libs
 
 
-./getdata.sh ../sdk/rts39xx_sdk_v5.3/out/${gv_chip_name}_base/
+./getdata.sh ../sdk/rts39xx_sdk_v5.3.1/out/${gv_chip_name}_base/
 
 cp $1/rootfs.bin ${gv_chip_name}/images/rootfs.squashfs -u
 cp $1/app.bin ${gv_chip_name}/images/ -u

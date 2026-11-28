@@ -38,10 +38,10 @@ jobs:
           cd tools
           ./prepare_jmake_dirs.sh
           cd -
-          cd chip/rts3917/sdk/rts39xx_sdk_v5.3/
-          printf '3\n\n' | ./launch.sh
+          cd chip/rts3917/sdk/rts39xx_sdk_v5.3.1/
+          ./launch.sh rts3917n_base_defconfig
           cd -
-          cd chip/rts3917/sdk/rts39xx_sdk_v5.3/out/rts3917n_base/
+          cd chip/rts3917/sdk/rts39xx_sdk_v5.3.1/out/rts3917n_base/
           make secure_boot M=1
           make
           cd ../../../../fw/

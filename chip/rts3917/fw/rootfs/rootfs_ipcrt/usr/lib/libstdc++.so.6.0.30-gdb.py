@@ -19,8 +19,8 @@ import gdb
 import os
 import os.path
 
-pythondir = '/home/jenkins/work/workspace/rsdk-release-flow/wrapper-release-py/asdk-12.4.1-a7-EL-6.6-u1.0-a32nh-linux-x86_64-241017/usr/share/gcc-12.4.1/python'
-libdir = '/home/jenkins/work/workspace/rsdk-release-flow/wrapper-release-py/asdk-12.4.1-a7-EL-6.6-u1.0-a32nh-linux-x86_64-241017/arm-linux-uclibcgnueabi/usr/lib/v7ve+neon/hard'
+pythondir = '/ssd/tobygao/wrapper/asdk-12.4.1-a7-EL-6.6-u1.0-a32nhs-linux-x86_64-251222/usr/share/gcc-12.4.1/python'
+libdir = '/ssd/tobygao/wrapper/asdk-12.4.1-a7-EL-6.6-u1.0-a32nhs-linux-x86_64-251222/arm-linux-uclibcgnueabi/usr/lib/v7ve+neon/hard'
 
 # This file might be loaded when there is no current objfile.  This
 # can happen if the user loads it manually.  In this case we don't

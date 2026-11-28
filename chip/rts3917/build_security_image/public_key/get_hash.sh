@@ -1,6 +1,6 @@
 #!/bin/bash
 
-sdk_dir=../../sdk/rts39xx_sdk_v5.3
+sdk_dir=../../sdk/rts39xx_sdk_v5.3.1
 
 openssl genrsa -out verity_key0_fake.key 2048
 
@@ -20,11 +20,7 @@ openssl rsa -pubin -in verity_key0.pem -inform PEM -outform DER > verity_key0.de
 openssl dgst -sha256 -binary verity_key0.der  > verity_key0_pub.der.sha256.bin
 
 cp verity_key2.der ../../fw/rootfs/rootfs_ipcrt//etc/keys/verity_key2.der
-cp verity_key2.der ${sdk_dir}/out/rts3917n_base/target-mini/etc/keys/
-cp verity_key2.der ${sdk_dir}/out/rts3918n_base/target-mini/etc/keys/
 
-
-cp verity_key1.pem ${sdk_dir}/out/rts3917n_base/rtskey/
 
 
 # Function to create mkimage wrapper script
@@ -45,6 +41,12 @@ create_mkimage_wrapper() {
     echo "Created mkimage wrapper at: ${mkimage_dir}/mkimage"
 }
 
-# Create mkimage wrapper scripts for both platforms
-create_mkimage_wrapper "${sdk_dir}/out/rts3917n_base"
-create_mkimage_wrapper "${sdk_dir}/out/rts3918n_base"
+# Create mkimage wrapper scripts for the selected platforms
+for platform in ${*:-rts3917n rts3918n}; do
+    platform_path="${sdk_dir}/out/${platform}_base"
+    [ -d "${platform_path}" ] || continue
+    mkdir -p "${platform_path}/target-mini/etc/keys" "${platform_path}/rtskey"
+    cp verity_key2.der "${platform_path}/target-mini/etc/keys/"
+    cp verity_key1.pem "${platform_path}/rtskey/"
+    create_mkimage_wrapper "${platform_path}"
+done

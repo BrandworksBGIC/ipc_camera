@@ -18,7 +18,7 @@ platform.addIncludeDirs(
 );
 
 // SDK path configuration
-const sdk = '../sdk/rts39xx_sdk_v5.3/';
+const sdk = '../sdk/rts39xx_sdk_v5.3.1/';
 
 // Add SDK include directories
 platform.addIncludeDirs(

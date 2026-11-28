@@ -1,8 +1,8 @@
 #!/bin/bash
 
-busybox_root=../../rts39xx_sdk_v5.3/out/rts3917n_base/build/busybox-1.37.0
+busybox_root=../../sdk/rts39xx_sdk_v5.3.1/out/rts3917n_base/build/busybox-1.36.1
 
-PATH=$PATH:$(pwd)/../../rts39xx_sdk_v5.3/toolchain/asdk-12.4.1-a7-EL-6.6-u1.0-a32nh-linux-x86_64-250925/bin/
+PATH=$PATH:$(pwd)/../../sdk/rts39xx_sdk_v5.3.1/toolchain/asdk-12.4.1-a7-EL-6.6-u1.0-a32nhs-linux-x86_64-251222/bin/
 
 export CROSS_COMPILE=arm-linux-uclibcgnueabi-
 
@@ -13,7 +13,7 @@ make -C $busybox_root install
 source_root=$busybox_root/_install
 
 #rootfs=rootfs-uclibc-1.1
-rootfs=rootfs_cprt
+rootfs=rootfs_ipcrt
 
 if [ -z $rootfs ];then
     exit

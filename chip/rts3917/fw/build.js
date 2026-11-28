@@ -4,16 +4,12 @@ const { createFirmwarePackage } = require('./partition.js');
 
 config.set('arch', 'rts3917')
 
-const sdkDir = path.resolve('../sdk/rts39xx_sdk_v5.3/')
-
-
-config.set('kernelDir', sdkDir+'/out/rts3917n_base/build/linux-custom/');
-config.set('libkcapi', sdkDir+'/out/rts3917n_base/build/libkcapi1-1.2.0/')
+const sdkDir = path.resolve('../sdk/rts39xx_sdk_v5.3.1/')
 
 // Set up RTS3917 cross-compilation toolchain
 compiler.setToolchain('rts3917', {
     "chipArch": "arm",
-    "path": sdkDir+"/toolchain/asdk-12.4.1-a7-EL-6.6-u1.0-a32nh-linux-x86_64-250925/bin",
+    "path": sdkDir+"/toolchain/asdk-12.4.1-a7-EL-6.6-u1.0-a32nhs-linux-x86_64-251222/bin",
     "prefix": "asdk-linux-",
     "host": "arm-linux-uclibcgnueabi",
     "flags": [
@@ -51,6 +47,9 @@ function parseArgs() {
 
 // Get configuration from command line arguments
 const buildConfig = parseArgs();
+const sdkOutDir = `${sdkDir}/out/${buildConfig.mainChip}_base`;
+config.set('kernelDir', `${sdkOutDir}/build/linux-custom/`);
+config.set('libkcapi', `${sdkOutDir}/build/libkcapi1-1.2.0/`);
 console.log(`Building for chip: ${buildConfig.mainChip}, wifi: ${buildConfig.wifi}`);
 
 // Version and timestamp
@@ -76,10 +75,18 @@ config.set('platform','rts3917');
 config.set('ipc_version', version);
 config.set('instaview_abort_diagnostics', buildConfig.instaviewAbortDiagnostics);
 
+const buildStateFile = path.resolve('build', '.last_successful_config');
+const buildVariant = `${path.basename(sdkDir)}:${buildConfig.mainChip}:${buildConfig.wifi}`;
+const lastBuildVariant = fs.existsSync(buildStateFile) ? fs.readFileSync(buildStateFile, 'utf8').trim() : '';
+if (lastBuildVariant !== buildVariant) {
+    config.set('rebuild', true);
+}
+fs.mkdirSync(path.dirname(buildStateFile), { recursive: true });
+fs.writeFileSync(buildStateFile, '');
 
 // Create temporary directory path
 const tempAppDir = `/dev/shm/${chipName}_ipc/app`;
-const stagingDir = `staging`;
+const stagingDir = `build/staging`;
 
 // Create void target with dependencies on Scons directories
 // Dependencies will automatically execute build.js in each directory when created
@@ -131,7 +138,7 @@ function buildFirmwarePackage() {
 
         // Copy modules files to staging directory
         console.log("Copying modules files to staging directory...");
-        if (!shell.run(`cp ${sdkDir}/out/rts3917n_base/target/lib/modules/* ${stagingDir}/rt/lib/modules/ --no-dereference -r -v`)) {
+        if (!shell.run(`cp ${sdkOutDir}/target/lib/modules/* ${stagingDir}/rt/lib/modules/ --no-dereference -r -v`)) {
             throw new Error("Failed to copy modules files to staging directory");
         }
 
@@ -150,7 +157,7 @@ function buildFirmwarePackage() {
         ];
 
         // Copy each sensor file to staging directory
-        const sensorSourceDir = `${sdkDir}/out/rts3917n_base/build/cmos_sensor`;
+        const sensorSourceDir = `${sdkOutDir}/build/cmos_sensor`;
         for (const sensorFile of cmosSensorFiles) {
             const sourcePath = `${sensorSourceDir}/${sensorFile}`;
             const destPath = `${stagingDir}/rt/rtsisp/sensors/`;
@@ -186,6 +193,10 @@ function buildFirmwarePackage() {
     console.log("Copying app files...");
     if (!shell.run(`cp app/* ${tempAppDir} --no-dereference -r`)) {
         throw new Error("Failed to copy app files");
+    }
+
+    if (!shell.run(`cp ${sdkDir}/platform/source/rtscore/isp_algo/librts_algo_*.so ${tempAppDir}/rt/rtsisp/algos/ --no-dereference -v`)) {
+        throw new Error("Failed to copy SDK ISP algorithms");
     }
 
     if (!shell.run(`python3 ../build_security_image/public_key/export_upgrade_key.py ../build_security_image/public_key/ipc_upgrade_key.pem '${tempAppDir}/keys/ipc_upgrade_key.bin'`)) {
@@ -261,6 +272,18 @@ nor\t/dev/mtdblock6\t/conf\tjffs2\trw\tdefaults
     if (!shell.run(`cp rootfs/rootfs_ipcrt ${tmpRootfsDir} -R -P`)) {
         throw new Error("Failed to copy rootfs");
     }
+    // Package the runtime libraries used by the SDK 5.3.1 toolchain.
+    const runtimeLibDir = `${sdkOutDir}/target/usr/lib`;
+    const runtimeLibFiles = [
+        "ld-uClibc*.so*", "libuClibc*.so*", "libc.so.*", "libgcc_s.so.*",
+        "libstdc++.so.*", "libatomic.so.*", "libgomp.so.*", "libssp.so.*"
+    ].map(name => `${runtimeLibDir}/${name}`).join(' ');
+    if (!shell.run(`rm -f ${tmpRootfsDir}/usr/lib/ld-uClibc*.so* ${tmpRootfsDir}/usr/lib/libuClibc*.so*`)) {
+        throw new Error("Failed to remove old C runtime");
+    }
+    if (!shell.run(`cp ${runtimeLibFiles} ${tmpRootfsDir}/usr/lib/ --no-dereference -v`)) {
+        throw new Error("Failed to copy SDK runtime libraries");
+    }
     if (!shell.run(`touch -ht 202201010800.00 $(find ${tmpRootfsDir})`)) {
         throw new Error("Failed to normalize rootfs timestamps");
     }
@@ -272,7 +295,7 @@ nor\t/dev/mtdblock6\t/conf\tjffs2\trw\tdefaults
     console.log(`Patched ${rootfsPatchCount} ELF files in rootfs`);
 
     console.log("Creating rootfs squashfs image...");
-    if (!shell.run(`mksquashfs ${tmpRootfsDir} images/rootfs.bin -b 64K -comp xz -fstime 1640995200 -all-root`)) {
+    if (!shell.run(`mksquashfs ${tmpRootfsDir} images/rootfs.bin -b 64K -comp xz -Xbcj arm -fstime 1640995200 -all-root`)) {
         throw new Error("Failed to create rootfs squashfs");
     }
 
@@ -287,6 +310,7 @@ nor\t/dev/mtdblock6\t/conf\tjffs2\trw\tdefaults
     console.log("Creating firmware package...");
     createFirmwarePackageWrapper();
 
+    fs.writeFileSync(buildStateFile, buildVariant + '\n');
     console.log(`=== Firmware package build completed for ${chipName}! ===`);
 }
 

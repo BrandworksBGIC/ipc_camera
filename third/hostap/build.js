@@ -15,6 +15,7 @@ const libnlDir = path.resolve('.', '../libnl');
 
 const curArch = config.get('arch') || 'arm';
 const toolchainPrefix = config.get('compiler.host');
+const buildConfig = [curArch, config.get('compiler.path'), config.get('compiler.prefix'), toolchainPrefix].join(':');
 
 // Check configuration file
 let perArch = '';
@@ -45,11 +46,11 @@ CONFIG_NO_HOSTAPD_LOGGER=y
 // Build command arguments
 const buildArgs = `cd ${baseDir}/wpa_supplicant; make all -j 4`;
 
-// If architecture changes, clean and reconfigure
-if (perArch !== curArch) {
+// If architecture or toolchain changes, clean and reconfigure
+if (perArch !== buildConfig || config.get('rebuild')) {
     
     if (perArch.length > 0) {
-        console.log('Architecture changed, cleaning previous build');
+        console.log('Build configuration changed, cleaning previous build');
         const cleanResult = shell.run(`cd ${baseDir}/wpa_supplicant; make distclean`);
         if (!cleanResult) {
             console.warn('Clean failed:', cleanResult.stderr);
@@ -75,7 +76,7 @@ if (perArch !== curArch) {
     }
     
     
-    fs.writeFileSync(configFile, curArch, 'utf8');
+    fs.writeFileSync(configFile, buildConfig, 'utf8');
 } else {
     console.log('Configuration unchanged, skipping rebuild');
 }

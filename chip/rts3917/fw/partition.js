@@ -1,4 +1,5 @@
 // Partition table configuration for RTS3917 firmware builds
+const fs = require('fs');
 
 /**
  * Get partition table for RTS3917N chip with encryption and signing
@@ -47,6 +48,12 @@ function createFirmwarePackage(chipName, version, outputDir) {
 
     pkg.flash(version);
     pkg.ota();
+
+    // JMake logs OTA failures without throwing an error.
+    const otaFile = `${outputDir}/${chipName}all.ippa`;
+    if (!fs.existsSync(otaFile) || fs.statSync(otaFile).size === 0) {
+        throw new Error(`Failed to create OTA package: ${otaFile}`);
+    }
 
     console.log(`Firmware package created: ${outputDir}`);
     return pkg;

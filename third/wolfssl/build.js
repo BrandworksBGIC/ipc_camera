@@ -11,6 +11,7 @@ const wolfssl = createTarget('wolfssl');
 
 // Get current architecture
 const curArch = config.get('arch') || 'arm';
+const buildConfig = [curArch, config.get('compiler.path'), config.get('compiler.prefix'), config.get('compiler.host')].join(':');
 const installDir = path.resolve('.', 'install');
 
 // Check configuration file
@@ -23,11 +24,11 @@ if (fs.existsSync(configFile)) {
 // Build configuration command
 const configureArgs = `cd ${baseDir}; ./autogen.sh; ./configure --prefix=${installDir} --host=${config.get('compiler.host') || 'arm-linux-gnueabi'} --enable-shared=no --enable-static=yes --enable-md4 --enable-md5 --enable-cmac --enable-aes --enable-aeskeywrap --disable-asm`;
 
-// If architecture changes, clean and reconfigure
-if (perArch !== curArch) {
+// If architecture or toolchain changes, clean and reconfigure
+if (perArch !== buildConfig || config.get('rebuild')) {
     
     if (perArch.length > 0) {
-        console.log('Architecture changed, cleaning previous build');
+        console.log('Build configuration changed, cleaning previous build');
         const cleanResult = shell.run(`cd ${baseDir}; make distclean`);
         if (!cleanResult) {
             console.warn('Clean failed:', cleanResult.stderr);
@@ -50,7 +51,7 @@ if (perArch !== curArch) {
         process.exit(1);
     }
     
-    fs.writeFileSync(configFile, curArch, 'utf8');
+    fs.writeFileSync(configFile, buildConfig, 'utf8');
 } else {
     console.log('Configuration unchanged, skipping reconfiguration');
 }
