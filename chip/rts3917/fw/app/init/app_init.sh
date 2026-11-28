@@ -6,19 +6,42 @@ source /etc/profile
 ulimit -s 256
 
 echo 1 >/proc/sys/vm/overcommit_memory
-echo 5 >/proc/sys/vm/dirty_background_ratio
-echo 10 >/proc/sys/vm/dirty_ratio
-echo 50 >/proc/sys/vm/dirty_writeback_centisecs
-echo 100 >/proc/sys/vm/dirty_expire_centisecs
-echo 10000 >/proc/sys/vm/vfs_cache_pressure
+# Keep dirty data bounded on this low-memory device, while avoiding a
+# writeback wake-up every 500 ms during continuous recording.
+echo 1048576 >/proc/sys/vm/dirty_background_bytes
+echo 3145728 >/proc/sys/vm/dirty_bytes
+echo 100 >/proc/sys/vm/dirty_writeback_centisecs
+echo 300 >/proc/sys/vm/dirty_expire_centisecs
+echo 200 >/proc/sys/vm/vfs_cache_pressure
 echo 1 >/proc/sys/kernel/panic_on_oops
 
 
-echo 100 > /proc/sys/vm/swappiness
-echo 15728640 > /sys/block/zram0/disksize
-mkswap /dev/zram0
-swapon /dev/zram0
+# Keep direct compaction available for CMA/video buffers, but stop the
+# background kcompactd work that can steal CPU from streaming workloads.
+if [ -w /proc/sys/vm/compaction_proactiveness ]; then
+    echo 0 >/proc/sys/vm/compaction_proactiveness
+fi
 
+# Do not put zswap in front of zram: that compresses the same page twice and
+# creates large system-CPU spikes under memory pressure.
+if [ -w /sys/module/zswap/parameters/enabled ]; then
+    echo 0 >/sys/module/zswap/parameters/enabled
+fi
+
+echo 20 >/proc/sys/vm/swappiness
+if [ -w /proc/sys/vm/page-cluster ]; then
+    echo 0 >/proc/sys/vm/page-cluster
+fi
+if [ -w /sys/block/zram0/disksize ]; then
+    # LZO-RLE trades a little compression ratio for much lower CPU latency
+    # than ZSTD on this single-core, low-memory IPC platform.
+    if grep -q "lzo-rle" /sys/block/zram0/comp_algorithm; then
+        echo lzo-rle >/sys/block/zram0/comp_algorithm
+    fi
+    echo 15728640 >/sys/block/zram0/disksize
+    mkswap /dev/zram0
+    swapon /dev/zram0
+fi
 
 
 #drivers insmod

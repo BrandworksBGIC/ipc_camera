@@ -21,6 +21,7 @@ static struct {
 } };
 
 #define FORMAT_CMD "mkfs.vfat"
+#define MOUNT_OPTIONS "noexec,noatime,nodiratime"
 
 static pcv8 _get_dev_node(void)
 {
@@ -112,7 +113,7 @@ static s32 _format_tfcard(pcv8 dev_node)
     ipc_exec("echo 3 > /proc/sys/vm/drop_caches");
     ipc_sleep(2);
 
-    return ipc_exec("mount -o noexec -t %s %s %s", _gh_tf->filesystem, dev_node, TFCARD_PATH) ? IPC_FAILED : IPC_SUCCESS;
+    return ipc_exec("mount -o %s -t %s %s %s", MOUNT_OPTIONS, _gh_tf->filesystem, dev_node, TFCARD_PATH) ? IPC_FAILED : IPC_SUCCESS;
 }
 
 static s32 _check_sd_card_is_not_witable(void)
@@ -189,7 +190,7 @@ static vptr _pth_tfcard_listen(vptr arg)
         if (!has_mount) {
             ret = ipc_exec("mount | grep %s", TFCARD_PATH);
             if (ret != 0) { // Not mounted
-                ret = ipc_exec("mount -o noexec -t %s %s %s", _gh_tf->filesystem, dev_node, TFCARD_PATH);
+                ret = ipc_exec("mount -o %s -t %s %s %s", MOUNT_OPTIONS, _gh_tf->filesystem, dev_node, TFCARD_PATH);
                 if (ret != 0) { // Mounting failed
                     ipcerror("Mount %s -> %s %s!", dev_node, TFCARD_PATH, "failed");
                     _gh_tf->f_event(IPC_TFCARD_EVENT_UNRECOGNIZED);
