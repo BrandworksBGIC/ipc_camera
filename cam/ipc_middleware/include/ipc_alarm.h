@@ -73,6 +73,9 @@ EXAPI void ipc_alarm_ai_sw(u8 is_enable);
  */
 EXAPI void ipc_alarm_track_sw(u8 is_enable);
 
+/* Pause detection for AEC, then resume from the user's alarm settings. */
+EXAPI s32 ipc_alarm_intercom_sw(u8 is_active);
+
 /**
  * @brief Sensitivity setting
  *

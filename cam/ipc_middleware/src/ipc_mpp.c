@@ -2,6 +2,7 @@
 #include <unistd.h>
 
 #include "ipc_decrypt.h"
+#include "ipc_alarm.h"
 #include "ipc_factory.h"
 #include "ipc_mpp.h"
 #include "ipc_ptz.h"
@@ -95,6 +96,19 @@ static void _speaker_onoff(u8 onoff)
 {
     static u8 last_onoff = -1;
     if (last_onoff != onoff) {
+        if (ipc_plat_api(0)->audio_ctrl) {
+            s32 enable_aec = !!onoff;
+            s32 ret = enable_aec ? ipc_alarm_intercom_sw(1) : IPC_SUCCESS;
+            if (ret == IPC_SUCCESS) {
+                ret = ipc_plat_api(0)->audio_ctrl(IPC_AUDIO_CTRL_CMD_SET_AEC, &enable_aec);
+                if ((!enable_aec && ret == IPC_SUCCESS) || (enable_aec && ret != IPC_SUCCESS)) {
+                    ipc_alarm_intercom_sw(0);
+                }
+            }
+            if (ret != IPC_SUCCESS) {
+                ipcerror("Set speaker AEC state failed, ret=%d", ret);
+            }
+        }
         last_onoff = onoff;
         ipc_plat_api(0)->io_write(IPC_IO_NAME_SPEAKER, onoff ? IPC_IO_VALUE_IS_ACTIVE : IPC_IO_VALUE_IS_INACTIVE);
         ipcdebug("Speaker %s", onoff ? "on" : "off");

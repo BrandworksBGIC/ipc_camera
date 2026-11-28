@@ -37,6 +37,14 @@ s32 ipc_plat_audio_query_capability(struct ipc_plat_audio_capability* cap)
     return 0;
 }
 
+s32 ipc_plat_audio_ctrl(IPC_AUDIO_CTRL_CMD cmd, vptr arg)
+{
+    if (cmd != IPC_AUDIO_CTRL_CMD_SET_AEC || !arg)
+        return IPC_INVALID_ARGS;
+
+    return ipc_plat_audio_ai_set_aec(*(ps32)arg);
+}
+
 s32 ipc_plat_audio_start(s32 enable_ai, s32 enable_ao)
 {
     s32 ret = 0;

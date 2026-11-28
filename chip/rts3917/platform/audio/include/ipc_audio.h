@@ -23,6 +23,7 @@ s32 ipc_plat_audio_ao_send_frame(struct ipc_frame_pack_s *fpack, s32 ms);
 s32 ipc_plat_audio_ao_flush_buffer(void);
 
 s32 ipc_plat_audio_set_vol(IPC_AUDIO_DEV dev, s32 gain, s32 vol);
+s32 ipc_plat_audio_ctrl(IPC_AUDIO_CTRL_CMD cmd, vptr arg);
 
 #ifdef __cplusplus
 }

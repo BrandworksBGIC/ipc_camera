@@ -27,6 +27,42 @@ typedef struct ipc_audio_ai_chn {
 } IPC_AUDIO_AI_CHN_S;
 
 static IPC_AUDIO_AI_CHN_S _g_ai_chn = { .capture_chn = -1, .resample_chn = -1, .recv_chn = -1 };
+static pthread_mutex_t _g_aec_lock = PTHREAD_MUTEX_INITIALIZER;
+static s32 _g_aec_enabled = -1;
+
+s32 ipc_plat_audio_ai_set_aec(s32 enable)
+{
+    struct rts_audio_capture_vqe c_vqe;
+    s32 ret;
+
+    enable = !!enable;
+    pthread_mutex_lock(&_g_aec_lock);
+    if (_g_ai_chn.capture_chn < 0) {
+        pthread_mutex_unlock(&_g_aec_lock);
+        return -ENODEV;
+    }
+    if (_g_aec_enabled == enable) {
+        pthread_mutex_unlock(&_g_aec_lock);
+        return 0;
+    }
+
+    memset(&c_vqe, 0, sizeof(c_vqe));
+    /* Keep noise suppression for normal recording, but run the expensive echo
+     * canceller only while the speaker is active. */
+    c_vqe.aecns_enable          = 1;
+    c_vqe.aecns_attr.aec_enable = enable;
+    c_vqe.aecns_attr.ns_enable  = 1;
+    ret                         = rts_av_set_audio_capture_vqe(_g_ai_chn.capture_chn, &c_vqe);
+    if (!RTS_IS_ERR(ret)) {
+        _g_aec_enabled = enable;
+        printf("Audio AEC runtime %s, NS remains enabled\n", enable ? "enabled" : "disabled");
+    } else {
+        printf("Error, set audio AEC=%d failed, ret=%d\n", enable, ret);
+    }
+    pthread_mutex_unlock(&_g_aec_lock);
+
+    return ret;
+}
 
 s32 __audio_ai_set_vol(int gain, int vol)
 {
@@ -46,6 +82,7 @@ s32 ipc_plat_audio_ai_init(struct ipc_plat_audio_init_attr* attr)
     printf("%s:%d\n", __func__, __LINE__);
 
     int ret = 0;
+    _g_aec_enabled = -1;
     struct rts_audio_attr ai_attr;
     s32 resample_rate = 8000;
 
@@ -112,8 +149,11 @@ s32 ipc_plat_audio_ai_uninit(void)
     printf("%s:%d\n", __func__, __LINE__);
     int ret = 0;
 
+    pthread_mutex_lock(&_g_aec_lock);
     RTS_SAFE_CLOSE(_g_ai_chn.capture_chn, rts_av_destroy_chn);
     RTS_SAFE_CLOSE(_g_ai_chn.resample_chn, rts_av_destroy_chn);
+    _g_aec_enabled = -1;
+    pthread_mutex_unlock(&_g_aec_lock);
 
     return ret;
 }
@@ -139,15 +179,10 @@ s32 ipc_plat_audio_start_ai(void)
         }
     }
 
-    /* Only 16K sampling rate can enable AEC and NS */
-    struct rts_audio_capture_vqe c_vqe;
-    memset(&c_vqe, 0, sizeof(c_vqe));
-    c_vqe.aecns_enable          = 1;
-    c_vqe.aecns_attr.aec_enable = 1;
-    c_vqe.aecns_attr.ns_enable  = 1;
-    ret                         = rts_av_set_audio_capture_vqe(_g_ai_chn.capture_chn, &c_vqe);
+    /* NS stays active; the speaker thread enables AEC when audio is played. */
+    ret = ipc_plat_audio_ai_set_aec(0);
     if (RTS_IS_ERR(ret)) {
-        printf("Error, enable audio aec ns fail, ret = %d\n", ret);
+        printf("Error, initialize audio NS/AEC state failed, ret = %d\n", ret);
         goto exit;
     }
 

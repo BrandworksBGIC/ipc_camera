@@ -32,6 +32,7 @@ static struct ipc_api_s g_api  = {
     .audio_ao_send_frame      = ipc_plat_audio_ao_send_frame,
     .audio_ao_flush_buffer    = ipc_plat_audio_ao_flush_buffer,
     .audio_set_vol            = ipc_plat_audio_set_vol,
+    .audio_ctrl               = ipc_plat_audio_ctrl,
     .io_init                  = ipc_plat_io_init,
     .io_uninit                = ipc_plat_io_uninit,
     .io_read                  = ipc_plat_io_read,

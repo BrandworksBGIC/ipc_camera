@@ -14,6 +14,11 @@
 #define PI 3.14159265
 #define FOCAL(w, h, lens_max_angle) (f32)(sqrt((pow(w / 2, 2) + pow(h / 2, 2))) / tan(lens_max_angle * PI / 180 / 2))
 #define ANGLE(xy, focal) (f32)(atan(xy / focal) * 180 / PI)
+#define AI_TRACK_IMAGE_CHANGING_MS   1000
+#define AI_TRACK_CMD_MIN_INTERVAL_MS 300
+#define AI_TRACK_PREDICT_MS          200
+#define AI_INTERCOM_SUSPEND_WAIT_MS 3000
+#define AI_INTERCOM_RESUME_DELAY_MS 300
 
 /**
  * Constraints:
@@ -86,6 +91,24 @@ static f32 _get_track_focal(u32 width, u32 height)
     return focal;
 }
 
+static s32 _clamp_s32(s32 value, s32 min_value, s32 max_value)
+{
+    if (value < min_value)
+        return min_value;
+    if (value > max_value)
+        return max_value;
+    return value;
+}
+
+static f32 _get_track_ratio(s32 level)
+{
+    if (level <= 1)
+        return 0.5;
+    if (level == 2)
+        return 0.75;
+    return 1.0;
+}
+
 /******************************* detect ***********************************/
 
 typedef struct {
@@ -112,6 +135,9 @@ static struct {
     u8 ai_sw;                    ///< AI mode switch (human-shaped)
     u8 ai_vehicle_sw;            ///< Vehicle detection switch
     u8 track_sw;                 ///< Motion tracking switch
+    u8 intercom_block;           ///< Runtime AEC/ODNano mutual exclusion
+    u8 intercom_block_ack;       ///< Active detection has stopped
+    u32 intercom_resume_after;   ///< Low 32-bit monotonic resume deadline
     s8 pir_sensitivity;          ///< PIR alarm sensitivity
     u8 big_change_filter;        ///< Large change filter
     f32 big_change_filter_ratio; ///< Large change area ratio
@@ -119,6 +145,10 @@ static struct {
     f32 track_reset_h_angle;     ///< Motion tracking reset horizontal absolute angle
     f32 track_reset_v_angle;     ///< Motion tracking reset vertical absolute angle
     struct ipc_plat_video_isp_crop track_reset_isp_crop;
+    s32 last_ai_center_x;        ///< Last AI center X offset
+    s32 last_ai_center_y;        ///< Last AI center Y offset
+    u64 last_ai_center_tms;      ///< Timestamp of the last AI center
+    u64 last_track_cmd_tms;      ///< Timestamp of the last track command
     ipc_alarm_detect_f f_detect;
 } _gh_alarm[1] = { {
     .f_detect                = NOT_DO_ANYTHING,
@@ -126,6 +156,26 @@ static struct {
     .big_change_filter       = 1,
     .big_change_filter_ratio = 0.6,
 } };
+
+static s32 _alarm_intercom_blocked(void)
+{
+    u32 resume_after;
+    u32 now_tms;
+
+    if (__atomic_load_n(&_gh_alarm->intercom_block, __ATOMIC_ACQUIRE))
+        return 1;
+
+    resume_after = __atomic_load_n(&_gh_alarm->intercom_resume_after, __ATOMIC_ACQUIRE);
+    if (!resume_after)
+        return 0;
+
+    now_tms = (u32)ipc_mono_tms();
+    if ((s32)(resume_after - now_tms) > 0)
+        return 1;
+
+    __atomic_store_n(&_gh_alarm->intercom_resume_after, 0, __ATOMIC_RELEASE);
+    return 0;
+}
 
 /**************************** object detect *****************************/
 
@@ -205,6 +255,16 @@ static s32 _object_detect_image_is_changing(void)
     ipc_plat_api(0)->video_ctrl(0, IPC_VIDEO_CTRL_CMD_CHECK_IMAGE_IS_IN_CHANGING, &changed_time);
 
     return (now - changed_time) < 3000;
+}
+
+static s32 _ai_track_image_is_changing(void)
+{
+    u64 changed_time = 0;
+    u64 now          = ipc_mono_tms();
+
+    ipc_plat_api(0)->video_ctrl(0, IPC_VIDEO_CTRL_CMD_CHECK_IMAGE_IS_IN_CHANGING, &changed_time);
+
+    return (now - changed_time) < AI_TRACK_IMAGE_CHANGING_MS;
 }
 
 static void __plat_recv_yuv_frame_cb(struct ipc_frame_data_s* frame, vptr _user)
@@ -359,11 +419,20 @@ static void _human_detect_uninit(void)
 
 static s32 _human_detect(track_p track)
 {
+    s32 suppress_track    = 0;
+    s32 image_is_changing = _ai_track_image_is_changing();
+    s32 ptz_is_moving     = !ipc_ptz_is_stop(IPC_PTZ_H) || !ipc_ptz_is_stop(IPC_PTZ_V);
+    u64 now_tms           = ipc_mono_tms();
+    u64 last_track_cmd_delta_ms
+        = _gh_alarm->last_track_cmd_tms ? (now_tms - _gh_alarm->last_track_cmd_tms) : (u64)AI_TRACK_CMD_MIN_INTERVAL_MS;
+
     if (!_gh_alarm->has_ai) return IPC_NOT_SUPPORT;
 
-    if (ipc_env_block_alarm() 
-    || !ipc_ptz_is_stop(IPC_PTZ_H) 
-    || !ipc_ptz_is_stop(IPC_PTZ_V)) {
+    if (ipc_env_block_alarm() || ((ptz_is_moving || image_is_changing) && last_track_cmd_delta_ms < AI_TRACK_CMD_MIN_INTERVAL_MS)) {
+        suppress_track = 1;
+    }
+
+    if (ptz_is_moving || image_is_changing) {
         ipctrace("image changing");
         ipc_plat_api(0)->alarm_ctrl(IPC_PLAT_ALARM_CTRL_CMD_NOTICE_IMAGE_CHANGING, NULL);
     }
@@ -420,7 +489,8 @@ static s32 _human_detect(track_p track)
 
     s32 center_x = (result.rect[max_idx].rdx - result.rect[max_idx].lux) / 2 + result.rect[max_idx].lux - result.image_width / 2;
     s32 center_y = (result.rect[max_idx].rdy - result.rect[max_idx].luy) / 2 + result.rect[max_idx].luy - result.image_height / 2;
-    ipctrace("Track human center x=[%d], y=[%d]", center_x, center_y);
+    s32 predict_center_x = center_x;
+    s32 predict_center_y = center_y;
 
     track->auto_zoom.image_width  = result.image_width;
     track->auto_zoom.image_height = result.image_height;
@@ -431,9 +501,33 @@ static s32 _human_detect(track_p track)
     track->auto_zoom.rdy = result.rect[max_idx].rdy;
 
     f32 focal = _get_track_focal(result.image_width, result.image_height);
+    if (_gh_alarm->last_ai_center_tms > 0 && now_tms > _gh_alarm->last_ai_center_tms) {
+        f32 delta_ms = (f32)(now_tms - _gh_alarm->last_ai_center_tms);
+        f32 vx       = (center_x - _gh_alarm->last_ai_center_x) / delta_ms;
+        f32 vy       = (center_y - _gh_alarm->last_ai_center_y) / delta_ms;
+
+        predict_center_x += (s32)(vx * AI_TRACK_PREDICT_MS);
+        predict_center_y += (s32)(vy * AI_TRACK_PREDICT_MS);
+    }
+
+    predict_center_x = _clamp_s32(predict_center_x, -(result.image_width / 2), result.image_width / 2);
+    predict_center_y = _clamp_s32(predict_center_y, -(result.image_height / 2), result.image_height / 2);
+
+    _gh_alarm->last_ai_center_x   = center_x;
+    _gh_alarm->last_ai_center_y   = center_y;
+    _gh_alarm->last_ai_center_tms = now_tms;
+
+    if (suppress_track) {
+        ipctrace("Skip AI track center=[%d,%d] predict=[%d,%d] ptz_moving=[%d] image_is_changing=[%d] suppress=[%d] last_track_cmd_delta_ms=[%llu]",
+                center_x, center_y, predict_center_x, predict_center_y, ptz_is_moving, image_is_changing, suppress_track,
+                (unsigned long long)last_track_cmd_delta_ms);
+        return IPC_SUCCESS;
+    }
 
     s32 speed = 0;
-    s32 level = abs(center_x) / (result.image_width / 8);
+    s32 level = abs(predict_center_x) / (result.image_width / 8);
+    f32 track_ratio = _get_track_ratio(level);
+    f32 angle = 0;
     switch (level) {
         case 0:
         case 1:
@@ -448,12 +542,17 @@ static s32 _human_detect(track_p track)
     }
 
     if (level > 0) { /* Do not move in the center quarter */
+        angle              = ANGLE(predict_center_x, focal) * track_ratio;
         track->x.need_turn = 1;
-        track->x.angle     = ANGLE(center_x, focal) * 0.5; // Angle should be smaller, gradually moving towards the center region
+        track->x.angle     = angle;
         track->x.speed     = speed;
+        ipctrace("Track human x center=[%d] predict=[%d] ratio=[%f] angle=[%f] speed=[%d] ptz_moving=[%d] image_is_changing=[%d] suppress=[%d] last_track_cmd_delta_ms=[%llu]",
+                center_x, predict_center_x, track_ratio, angle, speed, ptz_is_moving, image_is_changing, suppress_track,
+                (unsigned long long)last_track_cmd_delta_ms);
     }
 
-    level = abs(center_y) / (result.image_height / 8);
+    level = abs(predict_center_y) / (result.image_height / 8);
+    track_ratio = _get_track_ratio(level);
     switch (level) {
         case 0:
         case 1:
@@ -468,9 +567,13 @@ static s32 _human_detect(track_p track)
     }
 
     if (level > 0) {
+        angle              = ANGLE(predict_center_y, focal) * track_ratio;
         track->y.need_turn = 1;
-        track->y.angle     = ANGLE(center_y, focal) * 0.5;
+        track->y.angle     = angle;
         track->y.speed     = speed;
+        ipctrace("Track human y center=[%d] predict=[%d] ratio=[%f] angle=[%f] speed=[%d] ptz_moving=[%d] image_is_changing=[%d] suppress=[%d] last_track_cmd_delta_ms=[%llu]",
+                center_y, predict_center_y, track_ratio, angle, speed, ptz_is_moving, image_is_changing, suppress_track,
+                (unsigned long long)last_track_cmd_delta_ms);
     }
 
     return IPC_SUCCESS;
@@ -512,6 +615,7 @@ static void _try_track(track_p track)
         }
         ipctrace("ptz turn %s=[%f]", dir_str, angle);
         ipc_ptz_track(dir, angle, track->x.speed);
+        _gh_alarm->last_track_cmd_tms = ipc_mono_tms();
     }
 
     if (track->y.need_turn && ipc_factory(ptz_v_track_enable)) {
@@ -526,6 +630,7 @@ static void _try_track(track_p track)
         }
         ipctrace("ptz turn %s=[%f]", dir_str, angle);
         ipc_ptz_track(dir, angle, track->y.speed);
+        _gh_alarm->last_track_cmd_tms = ipc_mono_tms();
     }
 }
 
@@ -542,9 +647,22 @@ static vptr _pth_alarm(vptr arg)
         ipc_plat_api(0)->alarm_ctrl(IPC_PLAT_ALARM_CTRL_CMD_FRAME_RATE_CTRL_NEEDED, (vptr)&alarm_fps);
     }
 
-    _gh_alarm->alive = 1;
+    __atomic_store_n(&_gh_alarm->alive, 1, __ATOMIC_RELEASE);
 
-    while (_gh_alarm->gorun) {
+    while (__atomic_load_n(&_gh_alarm->gorun, __ATOMIC_ACQUIRE)) {
+
+        if (_alarm_intercom_blocked()) {
+            if (last_ai_sw == 1) {
+                _human_detect_stop();
+            } else if (last_ai_sw == 0) {
+                _object_detect_stop();
+            }
+            last_ai_sw = -1;
+            __atomic_store_n(&_gh_alarm->intercom_block_ack, 1, __ATOMIC_RELEASE);
+            _lock_alarm_fps(10);
+            continue;
+        }
+        __atomic_store_n(&_gh_alarm->intercom_block_ack, 0, __ATOMIC_RELEASE);
 
         memset(track, 0, sizeof(track));
         if (_gh_alarm->has_ai && (_gh_alarm->ai_sw || _gh_alarm->ai_vehicle_sw)) {
@@ -591,14 +709,14 @@ static vptr _pth_alarm(vptr arg)
     _object_detect_stop();
     _human_detect_stop();
 
-    _gh_alarm->alive = 0;
+    __atomic_store_n(&_gh_alarm->alive, 0, __ATOMIC_RELEASE);
 
     return NULL;
 }
 
 s32 ipc_alarm_init(ipc_alarm_detect_f f_detect)
 {
-    if (_gh_alarm->init) return IPC_EXIST;
+    if (__atomic_load_n(&_gh_alarm->init, __ATOMIC_ACQUIRE)) return IPC_EXIST;
 
     clog_init("alarm", "Alarm detection and tracking");
 
@@ -616,8 +734,8 @@ s32 ipc_alarm_init(ipc_alarm_detect_f f_detect)
         return ret;
     }
 
-    _gh_alarm->gorun = 1;
-    ret = ipc_create_thread("ipc_alarm", _pth_alarm, NULL, 64 * 1024, 0);
+    __atomic_store_n(&_gh_alarm->gorun, 1, __ATOMIC_RELEASE);
+    ret = ipc_create_thread("ipc_alarm", _pth_alarm, NULL, _gh_alarm->has_ai ? 128 * 1024 : 64 * 1024, 0);
     if (ret < 0) {
         ipcfatal("Create thread failed! retcode=[%d]", ret);
         _human_detect_uninit();
@@ -625,7 +743,7 @@ s32 ipc_alarm_init(ipc_alarm_detect_f f_detect)
         return ret;
     }
 
-    _gh_alarm->init = 1;
+    __atomic_store_n(&_gh_alarm->init, 1, __ATOMIC_RELEASE);
     ipcinfo("Init complete!");
 
     return IPC_SUCCESS;
@@ -638,15 +756,15 @@ void ipc_alarm_track_reset_ts(u16 reset_ts)
 
 void ipc_alarm_uninit(u8 is_wait)
 {
-    if (!_gh_alarm->init) return ;
+    if (!__atomic_load_n(&_gh_alarm->init, __ATOMIC_ACQUIRE)) return ;
 
-    _gh_alarm->gorun = 0;
+    __atomic_store_n(&_gh_alarm->gorun, 0, __ATOMIC_RELEASE);
     if (!is_wait) return ;
-    while (_gh_alarm->alive) ipc_msleep(100);
+    while (__atomic_load_n(&_gh_alarm->alive, __ATOMIC_ACQUIRE)) ipc_msleep(100);
     
     _human_detect_uninit();
     _object_detect_uninit();
-    _gh_alarm->init = 0;
+    __atomic_store_n(&_gh_alarm->init, 0, __ATOMIC_RELEASE);
     ipcinfo("Exit complete!");
 }
 
@@ -663,6 +781,42 @@ void ipc_alarm_ai_sw(u8 is_enable)
 void ipc_alarm_track_sw(u8 is_enable)
 {
     _gh_alarm->track_sw = is_enable;
+}
+
+s32 ipc_alarm_intercom_sw(u8 is_active)
+{
+    u64 wait_deadline;
+
+    if (is_active) {
+        __atomic_store_n(&_gh_alarm->intercom_resume_after, 0, __ATOMIC_RELEASE);
+        __atomic_store_n(&_gh_alarm->intercom_block, 1, __ATOMIC_RELEASE);
+
+        if (!__atomic_load_n(&_gh_alarm->init, __ATOMIC_ACQUIRE))
+            return IPC_SUCCESS;
+
+        wait_deadline = ipc_mono_tms() + AI_INTERCOM_SUSPEND_WAIT_MS;
+        while (!__atomic_load_n(&_gh_alarm->intercom_block_ack, __ATOMIC_ACQUIRE)) {
+            if (ipc_mono_tms() >= wait_deadline) {
+                ipcerror("Wait alarm suspension for intercom timed out");
+                __atomic_store_n(&_gh_alarm->intercom_block, 0, __ATOMIC_RELEASE);
+                __atomic_store_n(&_gh_alarm->intercom_resume_after,
+                                 (u32)ipc_mono_tms() + AI_INTERCOM_RESUME_DELAY_MS,
+                                 __ATOMIC_RELEASE);
+                return IPC_TIMEOUT;
+            }
+            ipc_msleep(10);
+        }
+        return IPC_SUCCESS;
+    }
+
+    /* Let the audio path finish disabling AEC before ODNano is allowed to
+     * submit work again. The alarm thread performs this delay asynchronously. */
+    __atomic_store_n(&_gh_alarm->intercom_resume_after,
+                     (u32)ipc_mono_tms() + AI_INTERCOM_RESUME_DELAY_MS,
+                     __ATOMIC_RELEASE);
+    __atomic_store_n(&_gh_alarm->intercom_block, 0, __ATOMIC_RELEASE);
+
+    return IPC_SUCCESS;
 }
 
 void ipc_alarm_big_change_filter(u8 en, f32 ratio)
