@@ -928,9 +928,9 @@ int mapToVolume(int progressBarValue)
 s32 ipc_iv_device_get_spk_vol(void) // adjust device speaker volume
 {
     s32 spk_vol = 0;
+    ipc_mpp_get_speaker_volume(&g_default_vol, NULL);
     ipc_handler_read_int("spk_vol", &spk_vol);
     if (spk_vol <= 0) {
-        ipc_mpp_get_speaker_volume(&g_default_vol, NULL);
         spk_vol = g_default_vol;
         return spk_vol;
     }
