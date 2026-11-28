@@ -1,6 +1,0 @@
-config BR2_PACKAGE_HOST_PYTHON3_PYCRYPTODOMEX
-	bool "host python3-pycryptodomex"
-	help
-	  Cryptographic library for Python.
-
-	  http://www.pycryptodome.org

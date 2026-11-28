@@ -6,16 +6,7 @@ cd -
 cd tools
 ./prepare_jmake_dirs.sh
 cd -
-cd chip/rts3917/sdk/rts39xx_sdk_v5.3/
-./launch.sh
-Choose: 3) rts3917n_base_defconfig	
-Choose default path
-cd -
-cd chip/rts3917/sdk/rts39xx_sdk_v5.3/out/rts3917n_base/
-make secure_boot M=1
-make 
-cd ../../../../fw/
-jmake --rebuild
+./make_rts3917n.sh --rebuild
 
 =========================================
 Firmware version changes on: /home/bwadmin/github/githubActions/ipc_camera/chip/rts3917/fw/build.js
@@ -65,7 +56,7 @@ https://sonarcloud.io/api/ce/task?id=AaA9UzIdYibNoePAlK1M
   -Dsonar.organization=brandworksbgic \
   -Dsonar.projectKey=BrandworksBGIC_ipc_camera \
   -Dsonar.cfamily.compile-commands="/home/bwadmin/github/bw-output-for-sonar_26th_Aug_2026_1/compile_commands.json" \
-  -Dsonar.sources="/home/bwadmin/github/githubActions/ipc_camera/chip/rts3917/AI,/home/bwadmin/github/githubActions/ipc_camera/chip/rts3917/sdk/rts39xx_sdk_v5.3/platform/source"
+  -Dsonar.sources="/home/bwadmin/github/githubActions/ipc_camera/chip/rts3917/AI,/home/bwadmin/github/githubActions/ipc_camera/chip/rts3917/sdk/rts39xx_sdk_v5.3.1/platform/source"
 
 
 One more new command after exclusions suggested by GV
@@ -75,7 +66,7 @@ sonar-scanner \
   -Dsonar.projectKey=BrandworksBGIC_ipc_camera \
   -Dsonar.cfamily.compile-commands="/home/bwadmin/github/bw-output-for-sonar_26th_Aug_2026_1/compile_commands.json" \
   -Dsonar.sources="/home/bwadmin/github/githubActions/ipc_camera/cam,/home/bwadmin/github/githubActions/ipc_camera/chip/rts3917/platform" \
-  -Dsonar.exclusions="**/chip/rts3917/sdk/rts39xx_sdk_v5.3/**,**/third/**,**/chip/rts3917/AI/**,**/chip/rts3917/third_lib/**,**/cam/cloud/instaview/sdk/**,**/build/**,**/chip/rts3917/fw/out/**,**/chip/rts3917/fw/staging/**"
+  -Dsonar.exclusions="**/chip/rts3917/sdk/rts39xx_sdk_v5.3.1/**,**/third/**,**/chip/rts3917/AI/**,**/chip/rts3917/third_lib/**,**/cam/cloud/instaview/sdk/**,**/build/**,**/chip/rts3917/fw/out/**,**/chip/rts3917/fw/staging/**"
 ============================================
 Execute the following command in the directory "chip/rts3917/build_security_image":
 

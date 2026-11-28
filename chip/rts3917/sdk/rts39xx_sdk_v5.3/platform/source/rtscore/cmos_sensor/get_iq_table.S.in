@@ -1,7 +1,0 @@
-.section .rodata
-.global @SYMBOL_NAME@_start
-.global @SYMBOL_NAME@_end
-
-@SYMBOL_NAME@_start:
-    .incbin "@BINARY_FILE_PATH@"
-@SYMBOL_NAME@_end:
