@@ -4,6 +4,7 @@
 #include <string.h>
 #include <signal.h>
 #include <time.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -61,6 +62,8 @@ void *ipc_global_timer_pool(void)
 static u8 _g_has_wifi = 0;
 u8 _g_net_conn_status = 0;
 static u8 _g_has_tfcard = 0;
+static u8 _g_time_sync_stopping = 0;
+static pthread_mutex_t _g_time_sync_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 enum {
     IPC_IV_VALID_TIME_UTC = 1687690346,
@@ -261,8 +264,16 @@ EXAPI vptr ipc_middleware_sal_media_info(struct ipc_plat_audio_init_attr *audio_
 
 
 s32 frame_upgrade_falg = 0;
+static void _stop_time_sync(void)
+{
+    pthread_mutex_lock(&_g_time_sync_mutex);
+    _g_time_sync_stopping = 1;
+    pthread_mutex_unlock(&_g_time_sync_mutex);
+}
+
 int MFG_SystemReset_callback()
 {
+    _stop_time_sync();
     ipc_timer_uninit(_gh_timer_pool, 1);
     s32 ret = ipc_handler_storage_reset();
     if (ret < 0) {
@@ -274,6 +285,7 @@ int MFG_SystemReboot_callback()
 {
     if(frame_upgrade_falg == 0)
     {
+        _stop_time_sync();
         printf("system reboot!!\r\n");
         ipc_handler_storage_shutdown();
         ipc_rm(IPC_IV_CONFIG_FILE);
@@ -299,8 +311,20 @@ static int MFG_SyncTime_Callback(long long timestamp_ms)
         return -1;
     }
 
+    pthread_mutex_lock(&_g_time_sync_mutex);
+    if (_g_time_sync_stopping) {
+        pthread_mutex_unlock(&_g_time_sync_mutex);
+        return -1;
+    }
     ipc_set_ts((u32)time_utc);
-    return ipc_rtc_set_time() == IPC_SUCCESS ? 0 : -1;
+    s32 ret = ipc_rtc_set_time();
+    pthread_mutex_unlock(&_g_time_sync_mutex);
+    if (ret != IPC_SUCCESS) {
+        printf("Write RTC time failed\n");
+        return -1;
+    }
+
+    return 0;
 }
 
 static int MFG_SetPairingStatus_Callback(E_PAIRING_STATUS state)
@@ -715,7 +739,17 @@ s32 ipc_middleware_main_process(pv8 ipc_version)
     atexit(exitHandler);
     SignalRegister();
 
+    printf("Initializing RTC hardware...\n");
     ipc_rtc_init();
+    ipc_msleep(1000);
+
+    printf("Restoring time from RTC...\n");
+    ret = ipc_rtc_get_time();
+    if (ret < 0) {
+        printf("Restore time from RTC failed:%d, will sync from SDK\n", ret);
+    } else if (time(NULL) < IPC_IV_VALID_TIME_UTC) {
+        printf("RTC time invalid, will sync from SDK\n");
+    }
 
     ret = ipc_tfcard_monitor_init(_tfcard_monitor_event); // TODO
     if (ret < 0) {
@@ -729,7 +763,7 @@ s32 ipc_middleware_main_process(pv8 ipc_version)
     ipc_decrypt_ininfo_p ipc_info = ipc_decrypt_ininfo();
 
     struct stat sb;
-    pv8 aging_log_dir = "/mnt/sdcard/jd_laohua";
+    pv8 aging_log_dir = "/mnt/sdcard/ipc_laohua";
     
     
     if (lstat(aging_log_dir, &sb) == 0) {
@@ -738,6 +772,9 @@ s32 ipc_middleware_main_process(pv8 ipc_version)
         }
     }
     sleep(1);
+
+    printf("AGING FIRMWARE VERSION: %s\n", ipc_version);
+    fflush(stdout);
 
     printf("=====device_id:%llu====\r\n",ipc_info->device_id);
 
@@ -839,6 +876,7 @@ s32 ipc_middleware_main_process(pv8 ipc_version)
         sleep(1);
     }
     /* This function is used to deinitialize the SDK */
+    _stop_time_sync();
     iv_sdk_deinit();
     ipc_handler_storage_shutdown();
     return 0;

@@ -27,15 +27,11 @@ s32 ipc_rtc_init(void)
 s32 ipc_rtc_get_time(void)
 {
     printf("%s\n", __FUNCTION__);
-    ipc_exec("hwclock -s");
-
-    return 0;
+    return ipc_exec("hwclock -s") ? IPC_FAILED : IPC_SUCCESS;
 }
 
 s32 ipc_rtc_set_time(void)
 {
     printf("%s\n", __FUNCTION__);
-    ipc_exec("hwclock -w");
-
-    return 0;
+    return ipc_exec("hwclock -w") ? IPC_FAILED : IPC_SUCCESS;
 }
