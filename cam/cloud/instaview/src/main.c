@@ -467,6 +467,8 @@ int MFG_ResetButtonReadValue_callback()
 
 static void _net_event(ipc_net_event_e event)
 {
+    u8 last_status = _g_net_conn_status;
+
     switch (event)
     {
         case IPC_NET_EVENT_WIRED_CONNECT:
@@ -513,6 +515,10 @@ static void _net_event(ipc_net_event_e event)
 #endif
         default:
             break;
+    }
+
+    if (_g_net_conn_status != last_status) {
+        printf("network status:%s\r\n", _g_net_conn_status == 1 ? "connected" : "disconnected");
     }
 }
 

@@ -385,24 +385,16 @@ int MFG_WifiLink_Callback(const char* ssid, const char* password)
 
 E_WIFI_STATUS MFG_GetWifiLinkStatus() // get wifi status, obtained based on previous callbacks
 {
-    static volatile s32 _last_status = -1;
-    E_WIFI_STATUS status = WIFI_NOTCONFIG;
-
     if (_g_net_conn_status == 1) {
 #ifndef INSTAVIEW_PRODUCT_4G
         ipc_iv_ble_uninit();
 #endif
-        status = WIFI_LINKED;
+        return WIFI_LINKED;
     } else if (_g_net_conn_status == 0) {
-        status = WIFI_UNLINKED;
+        return WIFI_UNLINKED;
     }
 
-    s32 previous_status = __sync_lock_test_and_set(&_last_status, (s32)status);
-    if (previous_status != (s32)status) {
-        printf("wifi status changed: %d -> %d\r\n", previous_status, (s32)status);
-    }
-
-    return status;
+    return WIFI_NOTCONFIG;
 }
 
 #define WLAN_DEV "wlan0"
@@ -1093,7 +1085,6 @@ int MFG_EnableWatchdog(int enabledog)
 
 int MFG_RefreshWatchdog()
 {
-    printf("===feeddog===\r\n");
     pthread_mutex_lock(&_g_watchdog_mutex);
     if (_g_instaview_ota_deadline) {
         if ((s32)(_g_instaview_ota_deadline - ipc_mono_ts()) > 0) {
