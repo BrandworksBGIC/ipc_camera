@@ -1,6 +1,7 @@
 #include <errno.h>
 #include <net/if.h>
 #include <netinet/if_ether.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,6 +34,10 @@
 #define WPA_INTERFACE_FILE(f) WPA_INTERFACE "/" f
 #define WPA_CONF_FILE "/tmp/wpa_supplicant.conf"
 #define WPA_CONF_FILE_HEAD "ctrl_interface=/var/run/wpa_supplicant\n\n"
+#define WPA_CLI_BIN "/app/bin/wpa_cli"
+#define WPA_SUPPLICANT_BIN "/app/bin/wpa_supplicant"
+#define WIFI_SCAN_TIMEOUT_MS 15000
+#define WIFI_SCAN_POLL_MS 500
 
 #define UDHCPC_SCRIPT "/var/run/udhcpc.script"
 
@@ -615,9 +620,58 @@ static void _udhcpd_stop(void)
 /********************************** station *************************************/
 
 #define WPA_SUPPLICANT_PID_FILE "/tmp/wpa_supplicant.pid"
+#define WPA_READY_TIMEOUT_MS 3000
+#define WPA_READY_POLL_MS 100
 
-static s32 _wpa_server_start(void)
+static void _wpa_server_stop(void);
+
+static s32 _wpa_server_pid(void)
 {
+    FILE* fp = fopen(WPA_SUPPLICANT_PID_FILE, "r");
+    if (fp == NULL)
+        return IPC_NOT_FOUND;
+
+    s32 pid = 0;
+    s32 ret = fscanf(fp, "%d", &pid);
+    fclose(fp);
+    return ret == 1 && pid > 1 ? pid : IPC_READ_ERROR;
+}
+
+static s32 _wpa_wait_ready(void)
+{
+    for (s32 elapsed_ms = 0; elapsed_ms < WPA_READY_TIMEOUT_MS; elapsed_ms += WPA_READY_POLL_MS) {
+        s32 pid = _wpa_server_pid();
+        if (pid > 1 && kill(pid, 0) == 0 && access(WPA_INTERFACE_FILE(WLAN_DEV), F_OK) == 0) {
+            ipcinfo("wpa control socket ready! pid=[%d], path=[%s], elapsed=[%dms]", pid,
+                    WPA_INTERFACE_FILE(WLAN_DEV), elapsed_ms);
+            return IPC_SUCCESS;
+        }
+
+        if (pid > 1 && kill(pid, 0) != 0 && errno == ESRCH) {
+            ipcerror("wpa_supplicant exited before control socket became ready! pid=[%d]", pid);
+            return IPC_OPEN_ERROR;
+        }
+        ipc_msleep(WPA_READY_POLL_MS);
+    }
+
+    ipcerror("Wait wpa control socket timeout! pid=[%d], path=[%s], exists=[%d]", _wpa_server_pid(),
+             WPA_INTERFACE_FILE(WLAN_DEV), access(WPA_INTERFACE_FILE(WLAN_DEV), F_OK) == 0);
+    return IPC_TIMEOUT;
+}
+
+static s32 _wpa_server_start_once(void)
+{
+    if (mkdir(WPA_INTERFACE, 0755) != 0 && errno != EEXIST) {
+        ipcerror("Create wpa control directory failed! path=[%s], errno=[%d:%s]", WPA_INTERFACE, errno,
+                 strerror(errno));
+        return IPC_OPEN_ERROR;
+    }
+
+    if (_ifconfig(WLAN_DEV, 1) < 0) {
+        ipcerror("Bring wifi interface up failed! dev=[%s]", WLAN_DEV);
+        return IPC_FAILED;
+    }
+
     pv8 wpa_ctx = "ctrl_interface=" WPA_INTERFACE;
     s32 ret     = ipc_file_write_once(WPA_CONF_FILE, wpa_ctx, strlen(wpa_ctx), __IPC_LOG__);
     if (ret <= 0) {
@@ -625,32 +679,92 @@ static s32 _wpa_server_start(void)
         return IPC_WRITE_ERROR;
     }
 
-    ret = ipc_exec("wpa_supplicant -Dnl80211 -i %s -c %s -B -P %s", WLAN_DEV, WPA_CONF_FILE, WPA_SUPPLICANT_PID_FILE);
+    ret = ipc_exec(WPA_SUPPLICANT_BIN " -Dnl80211 -i %s -c %s -B -P %s", WLAN_DEV, WPA_CONF_FILE,
+                   WPA_SUPPLICANT_PID_FILE);
     if (ret != 0) {
-        ipcerror("Run wpa_supplicant failed!");
-
-        _rmmod_wifi(_gh_net.wifi_module);
-        _insmod_wifi(_gh_net.wifi_module);
-        return ret;
+        ipcerror("Run wpa_supplicant failed! exit=[%d]", ret);
+        return IPC_FAILED;
     }
 
-    ipc_msleep(500);
-    ipcinfo("wpa start success");
+    return _wpa_wait_ready();
+}
 
-    return IPC_SUCCESS;
+static s32 _wpa_server_start(void)
+{
+    s32 ret = IPC_FAILED;
+
+    for (s32 attempt = 0; attempt < 2; attempt++) {
+        _wpa_server_stop();
+        ret = _wpa_server_start_once();
+        if (ret == IPC_SUCCESS) {
+            ipcinfo("wpa start success! attempt=[%d]", attempt + 1);
+            return IPC_SUCCESS;
+        }
+
+        ipcerror("wpa start failed! attempt=[%d], retcode=[%d]", attempt + 1, ret);
+        _wpa_server_stop();
+        if (attempt == 0) {
+            _ifconfig(WLAN_DEV, 0);
+            _rmmod_wifi(_gh_net.wifi_module);
+            _insmod_wifi(_gh_net.wifi_module);
+        }
+    }
+
+    return ret < 0 ? ret : IPC_FAILED;
 }
 
 static void _wpa_server_stop(void)
 {
-    s32 cnt = 0;
-    for (; !ipc_exec("killall -2 wpa_supplicant") && cnt < 20; cnt++)
-        ipc_msleep(200);
-    if (cnt >= 20)
-        ipc_exec("killall -9 wpa_supplicant");
+    s32 pid = _wpa_server_pid();
+    if (pid > 1 && kill(pid, 0) == 0) {
+        kill(pid, SIGINT);
+        for (s32 cnt = 0; cnt < 20 && kill(pid, 0) == 0; cnt++)
+            ipc_msleep(100);
+        if (kill(pid, 0) == 0)
+            kill(pid, SIGKILL);
+    } else {
+        ipc_exec("killall -9 wpa_supplicant >/dev/null 2>&1");
+    }
 
-    ipc_exec("rm -f %s", WPA_SUPPLICANT_PID_FILE);
+    unlink(WPA_SUPPLICANT_PID_FILE);
+    unlink(WPA_CONF_FILE);
+    unlink(WPA_INTERFACE_FILE("ctrl"));
+    unlink(WPA_INTERFACE_FILE(WLAN_DEV));
+}
 
-    ipc_exec("rm -f %s", WPA_CONF_FILE);
+static s32 _wpa_server_ping(void)
+{
+    FILE* fp = popen(WPA_CLI_BIN " -i " WLAN_DEV " ping", "r");
+    if (fp == NULL)
+        return IPC_OPEN_ERROR;
+
+    v8 reply[32];
+    s32 ret = IPC_FAILED;
+    while (fgets(reply, sizeof(reply), fp)) {
+        if (strncmp(reply, "PONG", 4) == 0) {
+            ret = IPC_SUCCESS;
+            break;
+        }
+    }
+
+    s32 stat = pclose(fp);
+    if (stat == -1 || !WIFEXITED(stat) || WEXITSTATUS(stat))
+        return IPC_FAILED;
+    return ret;
+}
+
+static s32 _wpa_server_ensure(void)
+{
+    if (access(WPA_INTERFACE_FILE(WLAN_DEV), F_OK) == 0 && _wpa_server_ping() == IPC_SUCCESS)
+        return IPC_SUCCESS;
+
+    /* Scanning must not reload the Wi-Fi driver because RTL8733BU shares the
+     * chip with Bluetooth. Start once and let the caller fall back on error. */
+    _wpa_server_stop();
+    s32 ret = _wpa_server_start_once();
+    if (ret < 0)
+        _wpa_server_stop();
+    return ret;
 }
 
 static s32 _wpa_cmd(vptr h_sock, pv8 format, ...)
@@ -2328,7 +2442,133 @@ static inline pv8 _strstr(pv8* src, pv8 sub)
 
 #define IS_FIELD(cur, key, rule, val) (_strstr(&cur, key) && sscanf(cur, key rule, val)) // coverity[SECURE_CODING :SUPPRESS]
 
-static s32 _wifi_search(ipc_wifi_info_p info, s32 max, pv8 node)
+static s32 _frequency_to_channel(s32 freq)
+{
+    if (freq == 2484)
+        return 14;
+    if (freq >= 2412 && freq <= 2472)
+        return (freq - 2407) / 5;
+    if (freq >= 5000 && freq <= 5900)
+        return (freq - 5000) / 5;
+    return 0;
+}
+
+static ipc_wifi_mode_e _wifi_mode_from_flags(pv8 flags)
+{
+    ipc_wifi_mode_e mode = IPC_WIFI_MODE_OPEN;
+
+    if (flags == NULL || flags[0] == '\0')
+        return mode;
+    if (strstr(flags, "WPA3") || strstr(flags, "SAE"))
+        mode |= IPC_WIFI_MODE_WPA3;
+    if (strstr(flags, "WPA2") || strstr(flags, "RSN"))
+        mode |= IPC_WIFI_MODE_WPA2;
+    if (strstr(flags, "WPA-"))
+        mode |= IPC_WIFI_MODE_WPA;
+
+    return mode;
+}
+
+static s32 _wifi_search_by_wpa_cli(ipc_wifi_info_p info, s32 max, pv8 node)
+{
+    if (strcmp(node, WLAN_DEV) == 0) {
+        s32 ret = _wpa_server_ensure();
+        if (ret < 0) {
+            ipcerror("Prepare wpa_supplicant for scan failed! retcode=[%d]", ret);
+            return ret;
+        }
+    }
+
+    _ifconfig(node, 1);
+
+    v8 cmd[128];
+    v8 line[512];
+    snprintf(cmd, sizeof(cmd), WPA_CLI_BIN " -i %s scan", node);
+
+    FILE* fp = popen(cmd, "r");
+    if (fp == NULL)
+        return IPC_OPEN_ERROR;
+
+    s32 ret = IPC_FAILED;
+    while (fgets(line, sizeof(line), fp)) {
+        if (strstr(line, "OK")) {
+            ret = IPC_SUCCESS;
+            break;
+        }
+    }
+
+    s32 stat = pclose(fp);
+    if (ret < 0 || stat == -1 || !WIFEXITED(stat) || WEXITSTATUS(stat))
+        return IPC_FAILED;
+
+    s32 scan_poll_count = WIFI_SCAN_TIMEOUT_MS / WIFI_SCAN_POLL_MS;
+    for (s32 try_count = 0; try_count < scan_poll_count; try_count++) {
+        snprintf(cmd, sizeof(cmd), WPA_CLI_BIN " -i %s scan_results", node);
+        fp = popen(cmd, "r");
+        if (fp == NULL)
+            return IPC_OPEN_ERROR;
+
+        s32 num = 0;
+        u8 has_header = 0;
+        while (fgets(line, sizeof(line), fp)) {
+            if (num >= max)
+                continue;
+            if (!has_header) {
+                has_header = 1;
+                continue;
+            }
+
+            pv8 bssid = line;
+            pv8 freq = strchr(bssid, '\t');
+            if (freq == NULL)
+                continue;
+            *freq++ = '\0';
+
+            pv8 signal = strchr(freq, '\t');
+            if (signal == NULL)
+                continue;
+            *signal++ = '\0';
+
+            pv8 flags = strchr(signal, '\t');
+            if (flags == NULL)
+                continue;
+            *flags++ = '\0';
+
+            pv8 ssid = strchr(flags, '\t');
+            if (ssid == NULL)
+                continue;
+            *ssid++ = '\0';
+
+            pv8 end = strpbrk(ssid, "\r\n");
+            if (end)
+                *end = '\0';
+            memset(&info[num], 0, sizeof(info[num]));
+            snprintf(info[num].bssid, sizeof(info[num].bssid), "%s", bssid);
+            snprintf(info[num].ssid, sizeof(info[num].ssid), "%s", ssid);
+            info[num].frequency = (f32)(atoi(freq) / 1000.0f);
+            info[num].channel = _frequency_to_channel(atoi(freq));
+            info[num].signal_dbm = atoi(signal);
+            info[num].signal_pct = MIN(MAX(2 * (info[num].signal_dbm + 100), 0), 100);
+            info[num].mode = _wifi_mode_from_flags(flags);
+            num++;
+        }
+
+        stat = pclose(fp);
+        if (stat == -1 || !WIFEXITED(stat) || WEXITSTATUS(stat))
+            return IPC_FAILED;
+        if (num > 0) {
+            ipcinfo("Wi-Fi scan by wpa_cli complete! dev=[%s], num=[%d]", node, num);
+            return num;
+        }
+
+        ipc_msleep(WIFI_SCAN_POLL_MS);
+    }
+
+    ipcwarn("Wait wpa_cli scan results timeout! dev=[%s], timeout=[%dms]", node, WIFI_SCAN_TIMEOUT_MS);
+    return IPC_TIMEOUT;
+}
+
+static s32 _wifi_search_by_iwlist(ipc_wifi_info_p info, s32 max, pv8 node)
 {
     _ifconfig(node, 1); // iwlist needs to be up first
 
@@ -2345,11 +2585,13 @@ static s32 _wifi_search(ipc_wifi_info_p info, s32 max, pv8 node)
     v8 tmpctx[384];
 
     while ((cur = fgets(buffer, sizeof(buffer), fp))) {
+        if (idx >= max)
+            continue;
 
         if (strstr(cur, "Cell")) {
             idx += 1;
             if (idx >= max)
-                break;
+                continue;
             memset(&info[idx], 0, sizeof(info[idx]));
         } else if (idx < 0)
             continue;
@@ -2384,12 +2626,20 @@ static s32 _wifi_search(ipc_wifi_info_p info, s32 max, pv8 node)
         }
     }
 
-    // s32 pclose(fp);
-    // if (stat == -1 || stat == 127) return IPC_FAILED; //pclose itself error
-    // if (!WIFEXITED(stat) || WEXITSTATUS(stat)) return IPC_FAILED; //Non-program voluntary exit or resource exit but return value is not 0
+    s32 stat = pclose(fp);
+    if (stat == -1 || !WIFEXITED(stat) || WEXITSTATUS(stat))
+        return IPC_FAILED;
+    return idx < 0 ? IPC_FAILED : MIN(idx, max - 1) + 1;
+}
 
-    pclose(fp);
-    return idx < 0 ? IPC_FAILED : idx + 1;
+static s32 _wifi_search(ipc_wifi_info_p info, s32 max, pv8 node)
+{
+    s32 ret = _wifi_search_by_wpa_cli(info, max, node);
+    if (ret >= 0)
+        return ret;
+
+    ipcwarn("Wi-Fi scan by wpa_cli failed; try iwlist! dev=[%s], retcode=[%d]", node, ret);
+    return _wifi_search_by_iwlist(info, max, node);
 }
 
 s32 ipc_wifi_search(ipc_wifi_info_p info, s32 max)
