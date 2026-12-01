@@ -111,6 +111,11 @@ rr:
 				-o -name ".stamp_images_installed" \
 				-o -name "packages-file-list.txt" \
 				-o -name "packages-file-list-staging.txt" \) -exec rm -f {} \;
+ifeq ($(BR2_TARGET_ROOTFS_INITRAMFS),y)
+# The kernel may rebuild before Buildroot regenerates the initramfs.
+	$(Q)mkdir -p $(BINARIES_DIR)
+	$(Q)touch $(BINARIES_DIR)/rootfs.cpio
+endif
 	$(MAKE1) -C $(BASE_DIR)
 
 define PREPARE_FOR_REBUILD
