@@ -85,11 +85,14 @@ if (perArch !== buildConfig || config.get('rebuild')) {
 hostap.setTargetType('void');
 // Create installation directory and copy binary files
 const installDir = path.resolve('.', 'install');
-fs.mkdirSync(path.join(installDir, 'bin'));
+fs.mkdirSync(path.join(installDir, 'bin'), { recursive: true });
 
 console.log('Installing wpa_supplicant tools');
 const tools = ['wpa_supplicant', 'wpa_cli'];
 for (const tool of tools) {
+    if (!shell.run(`${toolchainPrefix}-strip ${baseDir}/wpa_supplicant/${tool}`)) {
+        throw new Error(`Failed to strip ${tool}`);
+    }
 
     hostap.addInstallFiles('bin', `${baseDir}/wpa_supplicant/${tool}`)
 }
