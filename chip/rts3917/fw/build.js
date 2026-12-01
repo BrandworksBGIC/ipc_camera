@@ -126,7 +126,7 @@ function buildFirmwarePackage() {
         throw new Error(`Failed to remove temp directory: ${tempAppDir}`);
     }
 
-    if (!shell.run(`mkdir -p ${tempAppDir}/bin ${tempAppDir}/lib ${tempAppDir}/rt/rtsnn`)) {
+    if (!shell.run(`mkdir -p ${tempAppDir}/bin ${tempAppDir}/lib ${tempAppDir}/rt/rtsnn ${tempAppDir}/rt/rtsisp/algos`)) {
         throw new Error(`Failed to create temp directory: ${tempAppDir}`);
     }
 
@@ -172,7 +172,7 @@ function buildFirmwarePackage() {
 
             console.log(`Copying sensor to staging: ${sensorFile}`);
             if (!shell.run(`cp ${sourcePath} ${destPath} --no-dereference -r -v`)) {
-                console.warn(`Warning: Failed to copy sensor file to staging: ${sensorFile}`);
+                throw new Error(`Failed to copy sensor file to staging: ${sensorFile}`);
             }
         }
 
