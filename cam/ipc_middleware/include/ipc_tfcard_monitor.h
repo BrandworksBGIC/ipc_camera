@@ -70,8 +70,7 @@ EXAPI void ipc_tfcard_format(void);
 EXAPI void ipc_tfcard_remount(void);
 
 /**
- * @brief Get the current supported filesystem name, 'auto' means the system automatically determines, 'gvffs' indicates support for the gvffs
- * filesystem
+ * @brief Get the mounted filesystem name, or the configured type if unavailable
  *
  * @return pv8 Filesystem name
  */

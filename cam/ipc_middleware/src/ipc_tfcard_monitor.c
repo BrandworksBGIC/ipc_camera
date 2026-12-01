@@ -197,10 +197,12 @@ static vptr _pth_tfcard_listen(vptr arg)
                     ipc_sleep(3);
                     continue;
                 }
-                ipcinfo("Mount %s -> %s %s!", dev_node, TFCARD_PATH, "success");
+                ipcinfo("Mount %s -> %s success, filesystem=%s!", dev_node, TFCARD_PATH,
+                        ipc_tfcard_monitor_get_current_filesystem());
                 _gh_tf->remount = 0;
             } else {
-                ipcinfo("Already mount %s -> %s!", dev_node, TFCARD_PATH);
+                ipcinfo("Already mount %s -> %s, filesystem=%s!", dev_node, TFCARD_PATH,
+                        ipc_tfcard_monitor_get_current_filesystem());
             }
             _gh_tf->f_event(IPC_TFCARD_EVENT_MOUNT);
             has_mount = 1;
@@ -253,6 +255,22 @@ void ipc_tfcard_remount(void)
 
 pv8 ipc_tfcard_monitor_get_current_filesystem(void)
 {
+    static __thread v8 mounted_filesystem[16];
+    FILE* fp = fopen("/proc/mounts", "r");
+    if (fp == NULL)
+        return _gh_tf->filesystem;
+
+    v8 buffer[384];
+    v8 mount_path[128];
+    while (fgets(buffer, sizeof(buffer), fp)) {
+        if (sscanf(buffer, "%*s %127s %15s", mount_path, mounted_filesystem) == 2 &&
+            strcmp(mount_path, TFCARD_PATH) == 0) {
+            fclose(fp);
+            return mounted_filesystem;
+        }
+    }
+
+    fclose(fp);
     return _gh_tf->filesystem;
 }
 
