@@ -154,9 +154,11 @@ static s32 _start_apps(s32 argc, pcv8 argv[])
 #include <linux/watchdog.h>
 #include <sys/ioctl.h>
 
-static u8 _g_go_exit = 0;
+static volatile sig_atomic_t _g_go_exit = 0;
 static void _signal_exit(s32 sig)
 {
+    (void)sig;
+
     _g_go_exit = 1;
 }
 
@@ -198,6 +200,7 @@ s32 main(s32 argc, pcv8 argv[])
     clog_init("daemon", "Daemon and hardware/software watchdog");
 
     signal(SIGINT, _signal_exit);
+    signal(SIGTERM, _signal_exit);
 
     _start_apps(argc - 1, argv + 1);
 
@@ -245,6 +248,12 @@ s32 main(s32 argc, pcv8 argv[])
             continue;
         }
         ipc_sleep(1);
+    }
+
+    flags = WDIOS_DISABLECARD;
+    ret   = ioctl(hwdg_fd, WDIOC_SETOPTIONS, &flags);
+    if (ret != 0) {
+        ipcwarn("Disable hw watchdog failed! errmsg=[%s]", strerror(errno));
     }
 
     flags = -1;
