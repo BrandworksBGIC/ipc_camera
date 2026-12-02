@@ -262,6 +262,35 @@ extern "C" {
     * @return     int          0:success, -1:failed
     */
 	int iv_sdk_set_remote_wakeup_reason(char *reason);
+
+
+    /*
+    * pet feeder upload feeding record
+    * @param[in] IV_FeedingRecord_t*
+    * @return    int    0: success, 1: failed
+    */
+	int iv_sdk_report_feeder_record(IV_FeedingRecord_t* record);
+
+    /*
+    * pet feeder upload abnormal
+    * @param[in] E_FEEDING_ERROR_CODE
+    * @return    int    0: success, 1: failed
+    */
+	int iv_sdk_report_feeder_abnormal(E_FEEDING_ERROR_CODE err_code);
+
+    /*
+    * pet feeder set child lock status
+    * @param[in] int    0: unlock, 1:lock
+    * @return    int    0: success, 1: failed
+    */
+	int iv_sdk_set_feeder_child_lock(int status);
+
+    /*
+    * pet feeder set power supply modes.
+    * @param[in] int    0: battery, 1:AC/DC Power
+    * @return    int    0: success, 1: failed
+    */
+	int iv_sdk_set_power_supply_mode(int power_mode);
 #ifdef __cplusplus
 }
 #endif

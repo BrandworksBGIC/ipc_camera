@@ -301,6 +301,13 @@ int MFG_ResetButtonInit_Callback()
     return 0;
 }
 
+#ifndef INSTAVIEW_PRODUCT_4G
+static void MfgStopLullaby(void)
+{
+    /* The SDK calls this during reset even when lullaby playback is unsupported. */
+}
+#endif
+
 static int MFG_SyncTime_Callback(long long timestamp_ms)
 {
     printf("sync time: %lld\n", timestamp_ms);
@@ -630,6 +637,9 @@ static void init_callback_functions()
     callback_functions.MfgEnableSpeaker_Callback        = MFG_EnableSpeaker;
     callback_functions.MfgPlayAacAudiofile_Callback     = MFG_PlayAacAudiofile;
     callback_functions.MfgEncodeAACAudio_Callback       = MFG_EncodeAACAudio;
+#ifndef INSTAVIEW_PRODUCT_4G
+    callback_functions.MfgStopLullaby_Callback           = MfgStopLullaby;
+#endif
     //----wifi----//
     callback_functions.MFG_ReadRawVideoData_Callback    = MFG_ReadRawVideoData_callback;
     callback_functions.MFG_WifiLink_Callback            = MFG_WifiLink_Callback;

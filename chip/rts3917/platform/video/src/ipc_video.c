@@ -2231,9 +2231,12 @@ s32 ipc_plat_sys_uninit(void)
     ipc_exec("rmmod videobuf2-memops");
     ipc_exec("rmmod videobuf2-common");
 
-    ipc_exec("rmmod rtsx_icr");
-    ipc_exec("rmmod mmc_block");
-    ipc_exec("rmmod mmc_core");
+    /* SDK log files can keep the SD card mounted during OTA preparation. */
+    if (ipc_exec("grep -q '^/dev/mmcblk' /proc/mounts") == 1) {
+        ipc_exec("rmmod rtsx_icr");
+        ipc_exec("rmmod mmc_block");
+        ipc_exec("rmmod mmc_core");
+    }
     return 0;
 }
 

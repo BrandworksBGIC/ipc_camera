@@ -106,6 +106,8 @@ typedef enum {
     E_AI_ANIMAL,
     E_AI_VEHICLE,
     E_AI_PACKAGE,
+    E_AI_CRY,
+    E_AI_MAX_COUNT,
 } E_AI_EVENT_TYPE;
 
 typedef enum {
@@ -138,7 +140,26 @@ typedef enum {
     E_NETWORK_AVAILABLE
 } E_NETWORK_STATUS;
 
-
+typedef enum {
+    E_LULLABY_TRACK_1 = 0x0,
+    E_LULLABY_TRACK_2,
+    E_LULLABY_TRACK_3,
+    E_LULLABY_TRACK_4,
+    E_LULLABY_TRACK_5,
+    E_LULLABY_TRACK_6,
+    E_LULLABY_TRACK_7,
+    E_LULLABY_TRACK_8,
+    E_LULLABY_TRACK_9,
+    E_LULLABY_TRACK_10,
+    E_LULLABY_TRACK_11,
+    E_LULLABY_TRACK_12,
+    E_LULLABY_TRACK_13,
+    E_LULLABY_TRACK_14,
+    E_LULLABY_TRACK_15,
+    E_LULLABY_TRACK_16,
+    E_LULLABY_TRACK_17,
+    E_LULLABY_TRACK_MAX,
+} E_LULLABY_TRACK_ID;
 
 typedef struct _PTZ_STATUS_T {
     int x;
@@ -179,6 +200,48 @@ typedef enum {
     E_SECURITY_LIGHT_ALARM = 0,
     E_SECURITY_LIGHT_ALARM_AND_MOTION,
 } E_SECURITY_LIGHT_MODE;
+
+typedef enum {
+    E_FEEDING_SUCCESS = 0,
+    E_FEEDING_MOTOR_FAULT,
+    E_FEEDING_FOOD_JAM,
+    E_FEEDING_LOW_FOOD,
+    E_FEEDING_LOW_BATTERY,
+    E_FEEDING_DESICCANT_REPLACEMENT,
+    E_FEEDING_UNKNOWN,
+} E_FEEDING_ERROR_CODE;
+
+typedef enum {
+    E_FEEDING_MODE_NULL = 0,
+    E_FEEDING_MODE_SCHEDULE,
+    E_FEEDING_MODE_MANUAL,
+} E_FEEDING_MODE;
+
+typedef struct {
+    uint8_t year;
+    uint8_t month;
+    uint8_t day;
+    uint8_t hour;
+    uint8_t minute;
+    uint8_t second;
+} IV_Time_t;
+
+typedef struct {
+    uint8_t result;         //0:success, 1:failed
+    uint8_t portion;
+    IV_Time_t tm;
+    E_FEEDING_MODE mode;
+    E_FEEDING_ERROR_CODE err;
+} IV_FeedingRecord_t;
+
+typedef struct {
+    bool en;           //schedule enable
+    uint8_t week;      //bit0: Sunday, bit1: Monday, bit2: Tuesday, bit3: Wednesday, bit4: Thursday, bit5: Friday, bit6: Saturday
+    uint8_t hh;        //hour    0 ~ 23
+    uint8_t mm;        //minute  0 ~ 59
+    uint8_t portion;   //portion 1 ~ 15
+    bool mc_en;        //meal call enable
+} IV_FeedingSchedule_t;
 
 typedef struct {
     /*
@@ -882,6 +945,7 @@ typedef struct {
                         2: animal
                         3: vehicle
                         4: package
+                        5: cry
     */
     E_AI_EVENT_TYPE (*MFG_GetAIResult_Callback)(void);
 
@@ -1007,6 +1071,113 @@ typedef struct {
     */
     int (*MFG_wifi_restart_Callback)();
 
+    /*
+    * get temperature value
+    * @param[out] int*          fahrenheit value
+    * @param[out] int*          celsius value
+    * @return     int           0: success, -1: failed
+    */
+    int (*MFG_GetTemperatureValue_Callback)(int*, int*);
+
+    /*
+    * get humidity value
+    * @param[out] int*          humidity value
+    * @return     int           0: success, -1: failed
+    */
+    int (*MFG_GetHumidityValue_Callback)(int*);
+
+    /*
+    * enable night lamp
+    * @param[in] int                   0: turn off , 1: turn on
+    * @return    int                   0: success, -1: failed
+    */
+    int (*MFG_EnableNightLamp_Callback)(int);
+
+    /*
+    * set night lamp brightness
+    * @param[in] int                   brightness (0~100)
+    * @return    int                   0: success, -1: failed
+    */
+    int (*MFG_SetNightLampBrightness_Callback)(int);
+
+    /*
+    * enable cry detect
+    * @param[in] int                   0: turn off , 1: turn on
+    * @return    int                   0: success, -1: failed
+    */
+    int (*MFG_EnableCryDetect_Callback)(int);
+
+
+    /*
+    * Play lullaby
+    * @param[in] int                   track_id
+    * @return    int                   0: success, -1: failed
+    */
+    int (*MfgPlayLullaby_Callback)(E_LULLABY_TRACK_ID);
+
+    /*
+    * Stop play lullaby
+    * @return    void
+    */
+    void (*MfgStopLullaby_Callback)(void);
+
+
+    /*
+    * manual feed
+    * @param[in] int portion
+    * @param[in] bool meal_call enable
+    * @return    int    0: success, 1: failed
+    */
+    int (*MfgManualFeed_Callback)(int, bool);
+
+    /*
+    * enable feeding schedule (main switch)
+    * @param[in] enable 0: close, 1: open
+    * @return    int    0: success, 1: failed
+    */
+    int (*MfgEnableFeedingSchedule_Callback)(int);
+
+    /*
+    * set feeding schedule
+    * @param[in] IV_FeedingSchedule_t* Schedule
+    * @param[in] size_t    Schedule count
+    * @return    int    0: success, 1: failed
+    */
+    int (*MfgSetFeedingSchedule_Callback)(IV_FeedingSchedule_t*, size_t);
+
+    /*
+    * Enable Meal Call
+    * @param[in] int enable (0: close, 1: open)
+    * @return    int    0: success, 1: failed
+    */
+    //int (*MfgEnableMealCall_Callback)(int);
+
+    /*
+    * Set Meal Call ClipID
+    * @param[in] int index
+    * @return    int    0: success, 1: failed
+    */
+    //int (*MfgSetMealCallClipID_Callback)(int);
+
+    /*
+    * Play Meal Call
+    * @param[in] void
+    * @return    int    0: success, 1: failed
+    */
+    int (*MfgPlayMealCall_Callback)(void);
+
+    /*
+    * Set Child Lock Status
+    * @param[in] int status (0: unlock, 1: lock)
+    * @return    int    0: success, 1: failed
+    */
+    int (*MfgSetChildLockStatus_Callback)(int);
+
+    /*
+    * Get Remain Food Level
+    * @return    int    (0~100)%: success, -1: failed
+    */
+    int (*MfgGetRemainFood_Callback)();
 } MFG_CALLBACK_FUNCTIONS;
 
 #endif
