@@ -28,6 +28,19 @@ typedef enum {
     GPIO_USB_VBUS   = 84,
     GPIO_PWM1       = 42,
 } IPRT_GPIO_DEFINE_E;
+#if defined(__BOARD__RTS3917A__)
+#define GPIO_WIFI_EN 3
+#define GPIO_IRCUT_P 1
+#define GPIO_IRCUT_N 2
+#define GPIO_IR_EN 26
+#define GPIO_WL_EN 27
+#else
+#define GPIO_WIFI_EN GPIO_8
+#define GPIO_IRCUT_P GPIO_SD1_CLK
+#define GPIO_IRCUT_N GPIO_SD1_D0
+#define GPIO_IR_EN GPIO_12
+#define GPIO_WL_EN GPIO_USB_DEV_DP
+#endif
 
 extern IPC_PRODUCT_TYPE __sys_get_product_type(void);
 
@@ -300,31 +313,31 @@ static s32 _ptz_io_init(void)
     gpio[IPC_IO_NAME_RESET_BUTTON].active_level       = 0;
     gpio[IPC_IO_NAME_RESET_BUTTON].is_init_at         = IO_TYPE_GPIO;
 
-    gpio[IPC_IO_NAME_IRCUT_A].gpio_attr.gpio_num = GPIO_SD1_CLK;
+    gpio[IPC_IO_NAME_IRCUT_A].gpio_attr.gpio_num = GPIO_IRCUT_P;
     gpio[IPC_IO_NAME_IRCUT_A].gpio_attr.gpio_dir = 1;
     gpio[IPC_IO_NAME_IRCUT_A].gpio_attr.value    = 0;
     gpio[IPC_IO_NAME_IRCUT_A].active_level       = 1;
     gpio[IPC_IO_NAME_IRCUT_A].is_init_at         = IO_TYPE_GPIO;
 
-    gpio[IPC_IO_NAME_IRCUT_B].gpio_attr.gpio_num = GPIO_SD1_D0;
+    gpio[IPC_IO_NAME_IRCUT_B].gpio_attr.gpio_num = GPIO_IRCUT_N;
     gpio[IPC_IO_NAME_IRCUT_B].gpio_attr.gpio_dir = 1;
     gpio[IPC_IO_NAME_IRCUT_B].gpio_attr.value    = 0;
     gpio[IPC_IO_NAME_IRCUT_B].active_level       = 1;
     gpio[IPC_IO_NAME_IRCUT_B].is_init_at         = IO_TYPE_GPIO;
 
-    gpio[IPC_IO_NAME_WIRELESS_PWR].gpio_attr.gpio_num = GPIO_8;
+    gpio[IPC_IO_NAME_WIRELESS_PWR].gpio_attr.gpio_num = GPIO_WIFI_EN;
     gpio[IPC_IO_NAME_WIRELESS_PWR].gpio_attr.gpio_dir = 1;
     gpio[IPC_IO_NAME_WIRELESS_PWR].gpio_attr.value    = 0;
     gpio[IPC_IO_NAME_WIRELESS_PWR].active_level       = 1;
     gpio[IPC_IO_NAME_WIRELESS_PWR].is_init_at         = IO_TYPE_GPIO;
 
-    gpio[IPC_IO_NAME_INFRARED_LIGTH].gpio_attr.gpio_num = GPIO_12;
+    gpio[IPC_IO_NAME_INFRARED_LIGTH].gpio_attr.gpio_num = GPIO_IR_EN;
     gpio[IPC_IO_NAME_INFRARED_LIGTH].gpio_attr.gpio_dir = 1;
     gpio[IPC_IO_NAME_INFRARED_LIGTH].gpio_attr.value    = 0;
     gpio[IPC_IO_NAME_INFRARED_LIGTH].active_level       = 1;
     gpio[IPC_IO_NAME_INFRARED_LIGTH].is_init_at         = IO_TYPE_GPIO;
 
-    gpio[IPC_IO_NAME_WHITE_LIGTH].gpio_attr.gpio_num = GPIO_USB_DEV_DP;
+    gpio[IPC_IO_NAME_WHITE_LIGTH].gpio_attr.gpio_num = GPIO_WL_EN;
     gpio[IPC_IO_NAME_WHITE_LIGTH].gpio_attr.gpio_dir = 1;
     gpio[IPC_IO_NAME_WHITE_LIGTH].gpio_attr.value    = 0;
     gpio[IPC_IO_NAME_WHITE_LIGTH].active_level       = 1;
@@ -428,31 +441,31 @@ static s32 _doorbell_io_init(void)
     gpio[IPC_IO_NAME_RESET_BUTTON].active_level       = 0;
     gpio[IPC_IO_NAME_RESET_BUTTON].is_init_at         = IO_TYPE_GPIO;
 
-    gpio[IPC_IO_NAME_IRCUT_A].gpio_attr.gpio_num = GPIO_SD1_CLK;
+    gpio[IPC_IO_NAME_IRCUT_A].gpio_attr.gpio_num = GPIO_IRCUT_P;
     gpio[IPC_IO_NAME_IRCUT_A].gpio_attr.gpio_dir = 1;
     gpio[IPC_IO_NAME_IRCUT_A].gpio_attr.value    = 0;
     gpio[IPC_IO_NAME_IRCUT_A].active_level       = 1;
     gpio[IPC_IO_NAME_IRCUT_A].is_init_at         = IO_TYPE_GPIO;
 
-    gpio[IPC_IO_NAME_IRCUT_B].gpio_attr.gpio_num = GPIO_SD1_D0;
+    gpio[IPC_IO_NAME_IRCUT_B].gpio_attr.gpio_num = GPIO_IRCUT_N;
     gpio[IPC_IO_NAME_IRCUT_B].gpio_attr.gpio_dir = 1;
     gpio[IPC_IO_NAME_IRCUT_B].gpio_attr.value    = 0;
     gpio[IPC_IO_NAME_IRCUT_B].active_level       = 1;
     gpio[IPC_IO_NAME_IRCUT_B].is_init_at         = IO_TYPE_GPIO;
 
-    gpio[IPC_IO_NAME_WIRELESS_PWR].gpio_attr.gpio_num = GPIO_8;
+    gpio[IPC_IO_NAME_WIRELESS_PWR].gpio_attr.gpio_num = GPIO_WIFI_EN;
     gpio[IPC_IO_NAME_WIRELESS_PWR].gpio_attr.gpio_dir = 1;
     gpio[IPC_IO_NAME_WIRELESS_PWR].gpio_attr.value    = 0;
     gpio[IPC_IO_NAME_WIRELESS_PWR].active_level       = 1;
     gpio[IPC_IO_NAME_WIRELESS_PWR].is_init_at         = IO_TYPE_GPIO;
 
-    gpio[IPC_IO_NAME_INFRARED_LIGTH].gpio_attr.gpio_num = GPIO_12;
+    gpio[IPC_IO_NAME_INFRARED_LIGTH].gpio_attr.gpio_num = GPIO_IR_EN;
     gpio[IPC_IO_NAME_INFRARED_LIGTH].gpio_attr.gpio_dir = 1;
     gpio[IPC_IO_NAME_INFRARED_LIGTH].gpio_attr.value    = 0;
     gpio[IPC_IO_NAME_INFRARED_LIGTH].active_level       = 1;
     gpio[IPC_IO_NAME_INFRARED_LIGTH].is_init_at         = IO_TYPE_GPIO;
 
-    gpio[IPC_IO_NAME_WHITE_LIGTH].gpio_attr.gpio_num = GPIO_USB_DEV_DP;
+    gpio[IPC_IO_NAME_WHITE_LIGTH].gpio_attr.gpio_num = GPIO_WL_EN;
     gpio[IPC_IO_NAME_WHITE_LIGTH].gpio_attr.gpio_dir = 1;
     gpio[IPC_IO_NAME_WHITE_LIGTH].gpio_attr.value    = 0;
     gpio[IPC_IO_NAME_WHITE_LIGTH].active_level       = 1;
