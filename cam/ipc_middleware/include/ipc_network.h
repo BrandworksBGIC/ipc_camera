@@ -31,6 +31,7 @@ typedef struct {
     v8 imei[16];    ///< sim card IMEI
     v8 imsi[16];    ///< sim card IMSI
     v8 version[64]; ///< module version
+    v8 carrier[7];  ///< registered network MCC + MNC
 } ipc_4g_info_t, *ipc_4g_info_p;
 
 typedef struct {

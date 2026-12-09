@@ -1,10 +1,12 @@
 #include <errno.h>
 #include <net/if.h>
 #include <netinet/if_ether.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -67,6 +69,7 @@ static struct {
     ipc_wireless_signal_f f_signal; ///< signal strength notification
     ipc_4g_info_t info_4g;          ///< 4g info buffer
     u8 had_get_4g_info;            ///< whether 4g module info has been successfully retrieved
+    v8 sim_iccid[sizeof(((ipc_4g_info_t*)0)->iccid)]; ///< ICCID used for the current dial-up
     u8 is_supported_ipv6;
     u32 next_reboot_wireless_mono_s;
     u8 wired_card_failure;    ///< network card hardware failure flag
@@ -77,6 +80,8 @@ static struct {
     .f_event  = NOT_DO_ANYTHING,
     .f_signal = NOT_DO_ANYTHING,
 };
+
+static pthread_mutex_t _g_4g_info_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 /******************************** wifi module ********************************/
 
@@ -1547,7 +1552,7 @@ static s32 _dev_ttyUSBx_is_exist(void)
     }
 }
 
-static s32 _write_at_cmd_and_recv(s32 uart_fd, pv8 cmd_buf, pv8 recv_buf, s32 recv_buf_len)
+static s32 _write_at_cmd_and_recv(s32 uart_fd, pv8 cmd_buf, pv8 recv_buf, s32 recv_buf_len, s32 timeout_ms)
 {
     // coverity[UNUSED_VALUE:SUPPRESS] - ret is reassigned later
     s32 ret = IPC_FAILED;
@@ -1561,7 +1566,7 @@ static s32 _write_at_cmd_and_recv(s32 uart_fd, pv8 cmd_buf, pv8 recv_buf, s32 re
 
     memset(recv_buf, 0, recv_buf_len);
 
-    ret = ipc_uart_read(uart_fd, recv_buf, recv_buf_len, 500);
+    ret = ipc_uart_read(uart_fd, recv_buf, recv_buf_len, timeout_ms);
     if (ret < 0) {
         return IPC_FAILED;
     }
@@ -1574,7 +1579,7 @@ static s32 _write_at_cmd_and_recv(s32 uart_fd, pv8 cmd_buf, pv8 recv_buf, s32 re
 static s32 _write_at_cmd_and_recv_ok(s32 uart_fd, pv8 cmd_buf, pv8 recv_buf, s32 recv_buf_len)
 {
     s32 ret = IPC_SUCCESS;
-    if (_write_at_cmd_and_recv(uart_fd, cmd_buf, recv_buf, recv_buf_len) != IPC_SUCCESS) {
+    if (_write_at_cmd_and_recv(uart_fd, cmd_buf, recv_buf, recv_buf_len, 500) != IPC_SUCCESS) {
         ret = IPC_FAILED;
         goto exit;
     }
@@ -1777,20 +1782,42 @@ static s32 _read_sim_imsi(s32 uart_fd, pv8 buffer, s32 buffer_size)
         goto exit;
     }
 
-    pv8 start = index(buffer, '\n');
-    if (start == NULL) {
-        ret = IPC_FAILED;
-        goto exit;
+    for (pv8 start = buffer; *start; start += strcspn(start, "\r\n")) {
+        start += strspn(start, "\r\n \t");
+        size_t len = strspn(start, "0123456789");
+        if (len >= 5 && len < sizeof(_gh_net.info_4g.imsi) && (start[len] == '\r' || start[len] == '\n')) {
+            memcpy(_gh_net.info_4g.imsi, start, len);
+            _gh_net.info_4g.imsi[len] = '\0';
+            ipcinfo("imsi[%s]", _gh_net.info_4g.imsi);
+            goto exit;
+        }
     }
-
-    memcpy(_gh_net.info_4g.imsi, start + 1, 15);
-    _gh_net.info_4g.imsi[15] = '\0';
-
-    ipcinfo("imsi[%s]", _gh_net.info_4g.imsi);
+    ret = IPC_FAILED;
 
 exit:
 
     return ret;
+}
+
+static void _4g_disconnect(s32 uart_fd)
+{
+    v8 recbuf[256] = { 0 };
+    u8 is_le370 = _gh_net.wifi_module == MODULE_4G_LE370;
+    pv8 query = is_le370 ? "AT+GTRNDIS?\r\n" : "AT+QNETDEVCTL?\r\n";
+    if (_write_at_cmd_and_recv_ok(uart_fd, query, recbuf, sizeof(recbuf) - 1) != IPC_SUCCESS) {
+        return;
+    }
+    pv8 status = strstr(recbuf, is_le370 ? "+GTRNDIS:" : "+QNETDEVCTL:");
+    s32 mode;
+    s32 cid;
+    if (status == NULL || sscanf(strchr(status, ':') + 1, " %d , %d", &mode, &cid) != 2 || mode == 0 || cid < 1 || cid > 15) {
+        return;
+    }
+
+    v8 cmd[32];
+    snprintf(cmd, sizeof(cmd), is_le370 ? "AT+GTRNDIS=0,%d\r\n" : "AT+QNETDEVCTL=0,%d\r\n", cid);
+    _write_at_cmd_and_recv(uart_fd, cmd, recbuf, sizeof(recbuf) - 1, is_le370 ? 500 : 2000);
+    ipc_msleep(30);
 }
 
 static s32 _read_apn_result_cb(s32 uart_fd, pv8 result, void* _user)
@@ -1814,15 +1841,18 @@ static s32 _read_apn_result_cb(s32 uart_fd, pv8 result, void* _user)
 
     s32 written_apn_count = 1;
 
-    static u8 need_deactivate = 1;
-    if (need_deactivate) {
-        need_deactivate = 0;
+    static v8 apn_iccid[sizeof(_gh_net.sim_iccid)];
+    if (strcmp(apn_iccid, _gh_net.sim_iccid)) {
+        if (apn_iccid[0]) {
+            _4g_disconnect(uart_fd);
+        }
         for (s32 i = 1; i < 16; i++) {
             if (!_gh_net.sta_reconn_gorun)
                 return IPC_FAILED; /* interrupted, exit promptly */
             sprintf(recbuf, "AT+CGDCONT=%d\r\n", i);
             _write_at_cmd_and_recv_ok(uart_fd, recbuf, recbuf, sizeof(recbuf));
         }
+        memcpy(apn_iccid, _gh_net.sim_iccid, sizeof(apn_iccid));
     }
 
     if (_gh_net.wifi_module == MODULE_4G_LE370) {
@@ -1880,18 +1910,64 @@ static s32 _quec_usbnet_dial(s32 uart_fd, pv8 result, void* _user)
     return ret;
 }
 
-static s32 _read_iccid_result_cb(s32 uart_fd, pv8 result, void* _user)
+static pv8 _4g_iccid_command(void)
 {
-    if (!strstr(result, "OK")) {
-        /* Notify no SIM card */
-        _gh_net.f_event(IPC_NET_EVENT_4G_NO_SIM_CARD);
+    return _gh_net.wifi_module == MODULE_4G_LE370 ? "AT+CCID\r\n" : "AT+QCCID\r\n";
+}
+
+static s32 _4g_parse_iccid(pcv8 result, pv8 iccid)
+{
+    pcv8 value = strstr(result, "+CME ERROR:");
+    if (value != NULL) {
+        value += sizeof("+CME ERROR:") - 1;
+        value += strspn(value, " \t");
+        size_t len = strcspn(value, "\r\n");
+        if ((len == 2 && strncmp(value, "10", len) == 0) ||
+            (len == sizeof("SIM not inserted") - 1 && strncasecmp(value, "SIM not inserted", len) == 0)) {
+            return IPC_NOT_FOUND;
+        }
+        if ((len == 2 && value[0] == '1' && (value[1] == '3' || value[1] == '4')) ||
+            (len == sizeof("SIM failure") - 1 && strncasecmp(value, "SIM failure", len) == 0) ||
+            (len == sizeof("SIM busy") - 1 && strncasecmp(value, "SIM busy", len) == 0)) {
+            return IPC_NOT_READY;
+        }
         return IPC_FAILED;
     }
+    pcv8 error = strstr(result, "ERROR");
+    if (error != NULL && (error == result || error[-1] == '\n') && (error[5] == '\r' || error[5] == '\n')) {
+        return IPC_NOT_READY;
+    }
 
-    /* Notify has SIM card */
-    _gh_net.f_event(IPC_NET_EVENT_4G_HAS_SIM_CARD);
-
+    value = strstr(result, "+CCID:");
+    if (value == NULL) {
+        value = strstr(result, "+QCCID:");
+    }
+    if (value == NULL || (!strstr(value, "\nOK\r") && !strstr(value, "\nOK\n"))) {
+        return IPC_FAILED;
+    }
+    value = strchr(value, ':') + 1;
+    value += strspn(value, " \t");
+    size_t len = strspn(value, "0123456789");
+    pcv8 end = value + len;
+    if (len == 19 && (*end == 'F' || *end == 'f')) {
+        end++;
+    }
+    end += strspn(end, " \t");
+    if ((len != 19 && len != 20) || (*end != '\r' && *end != '\n')) {
+        return IPC_FAILED;
+    }
+    memcpy(iccid, value, len);
+    iccid[len] = '\0';
     return IPC_SUCCESS;
+}
+
+static s32 _read_iccid_result_cb(s32 uart_fd, pv8 result, void* _user)
+{
+    s32 ret = _4g_parse_iccid(result, _gh_net.sim_iccid);
+    if (ret == IPC_SUCCESS) {
+        _gh_net.f_event(IPC_NET_EVENT_4G_HAS_SIM_CARD);
+    }
+    return ret;
 }
 
 static s32 _4G_network_register()
@@ -1910,8 +1986,6 @@ static s32 _4G_network_register()
     s32 cmd_cnt = 0;
     // coverity[UNUSED_VALUE:SUPPRESS] - ret is reassigned later
     s32 cmd_do_num = 0;
-    // coverity[UNUSED_VALUE:SUPPRESS] - reboot_delay_s set but not always used
-    s32 reboot_delay_s    = 1;
     P_MODULE_4G_CMD_S cmd = NULL;
 
     if (IPC_FAILED == _dev_ttyUSBx_is_exist()) {
@@ -1935,11 +2009,6 @@ static s32 _4G_network_register()
             }
 
             memset(cmd, 0, cmd_cnt * sizeof(MODULE_4G_CMD_S));
-
-            cmd[0].command                     = "AT+QCCID\r\n";
-            cmd[0].recve[0].result_cb          = _read_iccid_result_cb;
-            cmd[0].recve[0].next_command_index = 1;
-            cmd[0].read_timeout_ms             = 500;
 
             cmd[1].command                     = "AT\r\n";
             cmd[1].recve[0].result_cb          = _read_apn_result_cb;
@@ -1970,9 +2039,6 @@ static s32 _4G_network_register()
             cmd[5].recve[0].next_command_index = -1;
             cmd[5].read_timeout_ms             = 500;
 
-            ipc_sleep(3);
-
-            reboot_delay_s = 5;
             break;
         }
         case MODULE_4G_LE370: {
@@ -1983,11 +2049,6 @@ static s32 _4G_network_register()
             }
 
             memset(cmd, 0, cmd_cnt * sizeof(MODULE_4G_CMD_S));
-
-            cmd[0].command                     = "AT+CCID\r\n";
-            cmd[0].recve[0].result_cb          = _read_iccid_result_cb;
-            cmd[0].recve[0].next_command_index = 1;
-            cmd[0].read_timeout_ms             = 500;
 
             cmd[1].command                     = "AT+GTUSBMODE?\r\n";
             cmd[1].recve[0].result             = "+GTUSBMODE: 32";
@@ -2025,15 +2086,20 @@ static s32 _4G_network_register()
             cmd[6].recve[0].next_command_index = -1;
             cmd[6].read_timeout_ms             = 500;
 
-            ipc_sleep(3);
-
-            reboot_delay_s = 5;
             break;
         }
         default: {
             goto REGISTER_FAILED;
         }
     }
+
+    cmd[0].command                     = _4g_iccid_command();
+    cmd[0].recve[0].result_cb          = _read_iccid_result_cb;
+    cmd[0].recve[0].next_command_index = 1;
+    cmd[0].read_timeout_ms             = 500;
+
+    ipc_sleep(3);
+    _write_at_cmd_and_recv_ok(uart_fd, "AT+CMEE=1\r\n", recbuf, sizeof(recbuf) - 1);
 
     for (;;) {
         ipcinfo("[%d]%s: cmd: [%d, %s], len[%u]\n", __LINE__, __func__, cmd_do_num, cmd[cmd_do_num].command, (u32)strlen(cmd[cmd_do_num].command));
@@ -2043,7 +2109,7 @@ static s32 _4G_network_register()
         }
 
         memset(recbuf, 0, sizeof(recbuf));
-        ret = ipc_uart_read(uart_fd, recbuf, sizeof(recbuf), cmd[cmd_do_num].read_timeout_ms);
+        ret = ipc_uart_read(uart_fd, recbuf, sizeof(recbuf) - 1, cmd[cmd_do_num].read_timeout_ms);
         if (ret > 0) {
             ipcinfo("\n\n======%s======\n\n", recbuf);
             s32 is_recv_process_result = 0;
@@ -2061,7 +2127,11 @@ static s32 _4G_network_register()
                 }
 
                 if (cmd[cmd_do_num].recve[i].result_cb) {
-                    result = cmd[cmd_do_num].recve[i].result_cb(uart_fd, recbuf, NULL) == IPC_SUCCESS ? 1 : 0;
+                    ret = cmd[cmd_do_num].recve[i].result_cb(uart_fd, recbuf, NULL);
+                    if (ret == IPC_NOT_FOUND || ret == IPC_NOT_READY) {
+                        goto REGISTER_FAILED;
+                    }
+                    result = ret == IPC_SUCCESS ? 1 : 0;
                 }
 
                 if (result < 0) {
@@ -2098,7 +2168,7 @@ DONE:
 
     /* Some commands will cause 4G module to reboot, need to wait for 4G module reboot to complete, use whether /dev/ttyusbX exists to judge whether
      * reboot is complete */
-    ipc_sleep(reboot_delay_s); /* slightly delay, because /dev/ttyusbX does not disappear that quickly in reality*/
+    ipc_sleep(5); /* slightly delay, because /dev/ttyusbX does not disappear that quickly in reality*/
     // coverity[UNUSED_VALUE:SUPPRESS] - ret value is not used after this point
     ret = IPC_FAILED;
     do {
@@ -2131,7 +2201,7 @@ REGISTER_FAILED:
     return ret;
 }
 
-static s32 _4g_module_info_get(s32 uart_fd);
+static void _4g_module_info_get(s32 uart_fd);
 
 static vptr _pth_4G_listen(vptr arg)
 {
@@ -2148,9 +2218,12 @@ static vptr _pth_4G_listen(vptr arg)
     // coverity[UNUSED_VALUE:SUPPRESS] - ret is reassigned later
     pv8 sendbuf = NULL;
     // coverity[UNUSED_VALUE:SUPPRESS] - ret is reassigned later
-    s32 cur_event_status = 0;
+    s32 cur_event_status = -1;
     // coverity[UNUSED_VALUE:SUPPRESS] - ret is reassigned later
     s32 last_event_status = -1;
+    s32 sim_event = -1;
+    u8 sim_failed_cnt = 0;
+    pv8 iccid_cmd = _4g_iccid_command();
 
     _gh_net.sta_alive = 1;
 
@@ -2158,11 +2231,18 @@ static vptr _pth_4G_listen(vptr arg)
     if (uart_fd < 0) {
         goto LISTEN_4G_ERR;
     }
+    _write_at_cmd_and_recv_ok(uart_fd, "AT+CMEE=1\r\n", recbuf, sizeof(recbuf) - 1);
 
     while (_gh_net.sta_gorun) {
-
-        if (!_gh_net.had_get_4g_info && _4g_module_info_get(uart_fd) == IPC_SUCCESS) {
-            _gh_net.had_get_4g_info = 1;
+        v8 iccid[sizeof(_gh_net.sim_iccid)] = { 0 };
+        ret = _write_at_cmd_and_recv(uart_fd, iccid_cmd, recbuf, sizeof(recbuf) - 1, 500);
+        s32 sim_ret = ret == IPC_SUCCESS ? _4g_parse_iccid(recbuf, iccid) : IPC_FAILED;
+        ipc_msleep(30);
+        sim_failed_cnt = sim_ret == IPC_NOT_READY ? sim_failed_cnt + 1 : 0;
+        if (sim_ret == IPC_NOT_FOUND || sim_failed_cnt >= 2 ||
+            (sim_ret == IPC_SUCCESS && strcmp(iccid, _gh_net.sim_iccid))) {
+            sim_event = sim_ret == IPC_NOT_FOUND ? IPC_NET_EVENT_4G_NO_SIM_CARD : IPC_NET_EVENT_4G_CONNECT_FAILED;
+            break;
         }
 
         sendbuf = "AT+CEREG?\r\n";
@@ -2176,6 +2256,10 @@ static vptr _pth_4G_listen(vptr arg)
             }
         } else {
             failed_cnt++;
+        }
+
+        if (sim_ret == IPC_SUCCESS && failed_cnt == 0 && !_gh_net.had_get_4g_info) {
+            _4g_module_info_get(uart_fd);
         }
 
         sendbuf = "AT+CSQ\r\n";
@@ -2196,11 +2280,11 @@ static vptr _pth_4G_listen(vptr arg)
             cur_event_status           = IPC_NET_EVENT_4G_CONNECT_FAILED;
             _gh_net.sta_need_to_reconn = 1;
             _gh_net.f_signal(WIRELESS_MODULE_4G, 0);
-        } else if (failed_cnt == 0) {
+        } else if (failed_cnt == 0 && sim_ret == IPC_SUCCESS) {
             cur_event_status = IPC_NET_EVENT_4G_CONNECT_SUCCESS;
         }
 
-        if (last_event_status != cur_event_status) {
+        if (cur_event_status >= 0 && last_event_status != cur_event_status) {
             last_event_status = cur_event_status;
             ipcinfo("4G connect %s!", cur_event_status == IPC_NET_EVENT_4G_CONNECT_SUCCESS ? "success" : "failed");
             _gh_net.f_event(cur_event_status);
@@ -2209,18 +2293,26 @@ static vptr _pth_4G_listen(vptr arg)
         ipc_sleep(3);
     }
 
+LISTEN_4G_ERR:
+    pthread_mutex_lock(&_g_4g_info_mutex);
+    _gh_net.had_get_4g_info = 0;
+    pthread_mutex_unlock(&_g_4g_info_mutex);
+
+    if (sim_event >= 0 && _gh_net.sta_gorun) {
+        ipcinfo("4G SIM changed or unavailable, reconnecting\n");
+        _gh_net.f_event(sim_event);
+        _gh_net.f_signal(WIRELESS_MODULE_4G, 0);
+        _4g_disconnect(uart_fd);
+        _gh_net.sta_need_to_reconn = 1;
+    }
     ipc_uart_uninit(uart_fd);
 
-LISTEN_4G_ERR:
-    _gh_net.sta_alive = 0;
-
-    _gh_net.had_get_4g_info = 0;
-
     // Prompt to restart module on registration failure
-    if (cur_event_status == IPC_NET_EVENT_4G_CONNECT_FAILED) {
+    if (sim_event < 0 && cur_event_status == IPC_NET_EVENT_4G_CONNECT_FAILED) {
         _wireless_module_reboot();
     }
 
+    _gh_net.sta_alive = 0;
     return NULL;
 }
 
@@ -2229,11 +2321,35 @@ static vptr _pth_4G_reconn(vptr args)
     s32 ret                  = 0;
     s32 register_failed_cnt  = 30; /* failure timeout 30s */
     s32 reboot_cnt           = 3;  /* after 4G module restarts 3 times without connection, the entire device will reboot */
+    u32 sim_refresh_time     = 0;
+    u8 no_sim_reported       = 0;
     _gh_net.sta_reconn_alive = 1;
     _gh_net.sta_gorun        = 1;
 
     while (_gh_net.sta_reconn_gorun) {
         ret = _4G_network_register();
+        if (!_gh_net.sta_reconn_gorun) {
+            break;
+        }
+        if (ret == IPC_NOT_FOUND || ret == IPC_NOT_READY) {
+            if (ret == IPC_NOT_FOUND && !no_sim_reported) {
+                _gh_net.f_event(IPC_NET_EVENT_4G_NO_SIM_CARD);
+                no_sim_reported = 1;
+            }
+            u32 now = ipc_mono_ts();
+            if (!sim_refresh_time) {
+                sim_refresh_time = now + 60;
+                ipcinfo("4G waiting for SIM\n");
+            } else if (now >= sim_refresh_time) {
+                /* Some boards only detect a card again after powering the module on. */
+                _wireless_module_reboot();
+                sim_refresh_time = now + 60;
+            }
+            register_failed_cnt = 30;
+            reboot_cnt = 3;
+            ipc_sleep(1);
+            continue;
+        }
         if (IPC_SUCCESS != ret) {
             ipcwarn("4G network register failed, try again [%d]\n", register_failed_cnt);
             ipc_sleep(1);
@@ -2275,7 +2391,7 @@ static s32 _4G_reconn_init(void)
 {
     if (!_gh_net.has_wifi)
         return IPC_NOT_SUPPORT;
-    if (_gh_net.sta_reconn_alive || _gh_net.sta_alive)
+    if (_gh_net.sta_reconn_alive || _gh_net.sta_alive || _gh_net.sta_need_to_reconn)
         return IPC_EXIST; // Prevent re-entry or when station is active, no need to reconnect or when being locked
 
     _gh_net.sta_reconn_gorun = 1;
@@ -2731,16 +2847,6 @@ static s32 _eg91_info_get(s32 uart_fd, ipc_4g_info_p info)
     pv8 sendbuf    = NULL;
     s32 ret        = IPC_FAILED;
 
-    sendbuf = "AT+QCCID\r\n";
-
-    if (_write_at_cmd_and_recv_ok(uart_fd, sendbuf, recbuf, sizeof(recbuf)) != 0) {
-        goto INFO_GET_EXIT;
-    }
-
-    // coverity[DC.STRING_BUFFER:SUPPRESS] - sscanf parsing of controlled buffer
-    sscanf(recbuf, "%*s%*s %s", info->iccid);
-    ipcwarn("ICCID: %s\n", info->iccid);
-
     sendbuf = "AT+CGSN=1\r\n";
 
     if (_write_at_cmd_and_recv_ok(uart_fd, sendbuf, recbuf, sizeof(recbuf)) != 0) {
@@ -2756,8 +2862,10 @@ static s32 _eg91_info_get(s32 uart_fd, ipc_4g_info_p info)
     if (_write_at_cmd_and_recv_ok(uart_fd, sendbuf, recbuf, sizeof(recbuf)) != 0) {
         goto INFO_GET_EXIT;
     }
-    // coverity[DC.STRING_BUFFER:SUPPRESS] - sscanf parsing of controlled buffer
-    sscanf(strstr(recbuf, "Revision:"), "%*s %s %*s", info->version);
+    pv8 revision = strstr(recbuf, "Revision:");
+    if (revision != NULL) {
+        sscanf(revision, "Revision: %63s", info->version);
+    }
     ipcwarn("Moudle VERSION: %s\n", info->version);
 
     ret = IPC_SUCCESS;
@@ -2832,16 +2940,6 @@ static s32 _LE370_info_get(s32 uart_fd, ipc_4g_info_p info)
     pv8 sendbuf    = NULL;
     s32 ret        = IPC_FAILED;
 
-    sendbuf = "AT+CCID\r\n";
-
-    if (_write_at_cmd_and_recv_ok(uart_fd, sendbuf, recbuf, sizeof(recbuf)) != 0) {
-        goto INFO_GET_EXIT;
-    }
-
-    // coverity[DC.STRING_BUFFER:SUPPRESS] - sscanf parsing of controlled buffer
-    sscanf(recbuf, "%*s%*s %s", info->iccid);
-    ipcwarn("ICCID: %s\n", info->iccid);
-
     sendbuf = "AT+CGSN=1\r\n";
 
     if (_write_at_cmd_and_recv_ok(uart_fd, sendbuf, recbuf, sizeof(recbuf)) != 0) {
@@ -2873,18 +2971,20 @@ INFO_GET_EXIT:
     return ret;
 }
 
-static s32 _4g_module_info_get(s32 uart_fd)
+static void _4g_module_info_get(s32 uart_fd)
 {
     s32 ret = IPC_FAILED;
+    ipc_4g_info_t info = { 0 };
+    memcpy(info.imsi, _gh_net.info_4g.imsi, sizeof(info.imsi));
     switch (_gh_net.wifi_module) {
         case MODULE_4G_EG800G_EU:
         case MODULE_4G_EC800E_CN:
         case MODULE_4G_EC800K_CN: {
-            ret = _eg91_info_get(uart_fd, &_gh_net.info_4g);
+            ret = _eg91_info_get(uart_fd, &info);
             break;
         }
         case MODULE_4G_LE370: {
-            ret = _LE370_info_get(uart_fd, &_gh_net.info_4g);
+            ret = _LE370_info_get(uart_fd, &info);
             break;
         }
         default: {
@@ -2893,12 +2993,30 @@ static s32 _4g_module_info_get(s32 uart_fd)
         }
     }
 
-    // Card ICCID has two types: 19-digit and 20-digit, 4G module will automatically add an 'F' when reading 19-digit, need to remove the last 'F'
-    if ((_gh_net.info_4g.iccid[19] == 'F') || (_gh_net.info_4g.iccid[19] == 'f')) {
-        _gh_net.info_4g.iccid[19] = '\0';
+    if (ret != IPC_SUCCESS) {
+        return;
     }
 
-    return ret;
+    memcpy(info.iccid, _gh_net.sim_iccid, sizeof(info.iccid));
+    ipcwarn("ICCID: %s\n", info.iccid);
+
+    v8 recbuf[256] = { 0 };
+    // Mode 3 changes the COPS read format without selecting a network.
+    if (_write_at_cmd_and_recv_ok(uart_fd, "AT+COPS=3,2\r\n", recbuf, sizeof(recbuf) - 1) == IPC_SUCCESS &&
+        _write_at_cmd_and_recv_ok(uart_fd, "AT+COPS?\r\n", recbuf, sizeof(recbuf) - 1) == IPC_SUCCESS) {
+        pv8 cops = strstr(recbuf, "+COPS:");
+        v8 carrier[sizeof(info.carrier)] = { 0 };
+        v8 end;
+        if (cops != NULL && sscanf(cops, "+COPS: %*u , 2 , \"%6[0-9]%c", carrier, &end) == 2 &&
+            end == '"' && strlen(carrier) >= 5) {
+            memcpy(info.carrier, carrier, sizeof(carrier));
+        }
+    }
+
+    pthread_mutex_lock(&_g_4g_info_mutex);
+    _gh_net.info_4g = info;
+    _gh_net.had_get_4g_info = 1;
+    pthread_mutex_unlock(&_g_4g_info_mutex);
 }
 
 s32 ipc_4g_module_info_get(ipc_4g_info_p info)
@@ -2908,13 +3026,15 @@ s32 ipc_4g_module_info_get(ipc_4g_info_p info)
         return IPC_INVALID_ARGS;
     }
 
-    if (!_gh_net.had_get_4g_info) {
-        return IPC_FAILED;
+    s32 ret = IPC_FAILED;
+    pthread_mutex_lock(&_g_4g_info_mutex);
+    if (_gh_net.had_get_4g_info) {
+        memcpy(info, &_gh_net.info_4g, sizeof(_gh_net.info_4g));
+        ret = IPC_SUCCESS;
     }
+    pthread_mutex_unlock(&_g_4g_info_mutex);
 
-    memcpy(info, &_gh_net.info_4g, sizeof(_gh_net.info_4g));
-
-    return IPC_SUCCESS;
+    return ret;
 }
 
 ipc_wireless_info_t* ipc_wireless_info_get(void)
@@ -2967,11 +3087,13 @@ ipc_wireless_info_t* ipc_wireless_info_get(void)
         _g_wireless_info.support_ble = _g_wifi_map[_gh_net.wifi_module].support_ble;
     }
 
+    pthread_mutex_lock(&_g_4g_info_mutex);
     if (strlen(_gh_net.info_4g.version) > 0) {
         strncpy(_g_wireless_info.version, _gh_net.info_4g.version, 63);
         // coverity[STRING_NULL :SUPPRESS]
         _g_wireless_info.version[63] = '\0'; // Ensure null-termination
     }
+    pthread_mutex_unlock(&_g_4g_info_mutex);
 
     return &_g_wireless_info;
 }
