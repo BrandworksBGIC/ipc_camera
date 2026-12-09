@@ -72,6 +72,7 @@ enum {
 #ifdef INSTAVIEW_PRODUCT_4G
 /* The 4G library exports this entry point without a declaration in its header. */
 extern int iv_sdk_4g_start_pair(void);
+extern int setLedMode(int mode);
 
 static u8 _is_4g_device(void)
 {
@@ -338,6 +339,13 @@ static int MFG_SetPairingStatus_Callback(E_PAIRING_STATUS state)
 {
     printf("%s:%d\n", __func__, state);
 
+#ifdef INSTAVIEW_PRODUCT_4G
+    if (state == E_PAIR_SUCCESS) {
+        /* LED mode 1 tracks the 4G link state. */
+        setLedMode(1);
+    }
+#endif
+
     return 0;
 }
 
@@ -363,6 +371,7 @@ static int MFG_Get4GInfo_Callback(Mfg4gInfo *info)
     memset(info, 0, sizeof(*info));
     snprintf(info->iccid, sizeof(info->iccid), "%s", ipc_4g_info.iccid);
     snprintf(info->imei, sizeof(info->imei), "%s", ipc_4g_info.imei);
+    snprintf(info->carrier, sizeof(info->carrier), "%s", ipc_4g_info.carrier);
     MFG_GetWifiIPAddress(info->ipaddr, sizeof(info->ipaddr));
 
     return 0;
