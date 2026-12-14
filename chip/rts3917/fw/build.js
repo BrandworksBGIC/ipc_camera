@@ -53,7 +53,12 @@ function parseArgs() {
 
 // Get configuration from command line arguments
 const buildConfig = parseArgs();
-const sdkOutDir = `${sdkDir}/out/${buildConfig.mainChip}_base`;
+const noUart = process.env.RTS3917N_NO_UART === '1';
+if (noUart && buildConfig.mainChip !== 'rts3917n') {
+    throw new Error("The no-UART firmware configuration requires rts3917n");
+}
+const firmwarePlatform = noUart ? 'rts3917n_no_uart' : buildConfig.mainChip;
+const sdkOutDir = `${sdkDir}/out/${firmwarePlatform}_base`;
 config.set('kernelDir', `${sdkOutDir}/build/linux-custom/`);
 config.set('libkcapi', `${sdkOutDir}/build/libkcapi1-1.2.0/`);
 console.log(`Building for chip: ${buildConfig.mainChip}, product: ${buildConfig.product}, wifi: ${buildConfig.wifi}`);
@@ -83,7 +88,7 @@ config.set('instaview_abort_diagnostics', buildConfig.instaviewAbortDiagnostics)
 config.set('instaview_product', buildConfig.product);
 
 const buildStateFile = path.resolve('build', '.last_successful_config');
-const buildVariant = `${path.basename(sdkDir)}:${buildConfig.mainChip}:${buildConfig.wifi}:${buildConfig.product}`;
+const buildVariant = `${path.basename(sdkDir)}:${firmwarePlatform}:${buildConfig.wifi}:${buildConfig.product}`;
 const lastBuildVariant = fs.existsSync(buildStateFile) ? fs.readFileSync(buildStateFile, 'utf8').trim() : '';
 if (lastBuildVariant !== buildVariant) {
     config.set('rebuild', true);
@@ -283,6 +288,9 @@ nor\t/dev/mtdblock6\t/conf\tjffs2\trw\tdefaults
     if (!shell.run(`cp rootfs/rootfs_ipcrt ${tmpRootfsDir} -R -P`)) {
         throw new Error("Failed to copy rootfs");
     }
+    if (noUart && !shell.run(`sed -i '/^console::respawn:.*getty /d' ${tmpRootfsDir}/etc/inittab`)) {
+        throw new Error("Failed to disable serial login in rootfs");
+    }
     // Package the runtime libraries used by the SDK 5.3.1 toolchain.
     const runtimeLibDir = `${sdkOutDir}/target/usr/lib`;
     const runtimeLibFiles = [
@@ -313,7 +321,7 @@ nor\t/dev/mtdblock6\t/conf\tjffs2\trw\tdefaults
     // Encrypt squashfs
     console.log("Encrypting squashfs...", useEncrypt);
     const encryptSuffix = useEncrypt ? "_encrypt" : "";
-    if (!shell.run(`./ipc_encrypt_squashfs.sh ${chipName} ${encryptSuffix}`)) {
+    if (!shell.run(`./ipc_encrypt_squashfs.sh ${firmwarePlatform} ${encryptSuffix}`)) {
         throw new Error("Failed to encrypt squashfs");
     }
 
@@ -327,8 +335,8 @@ nor\t/dev/mtdblock6\t/conf\tjffs2\trw\tdefaults
 
 function createFirmwarePackageWrapper() {
     // Create package with the selected partition table
-    const outputDir = `out/${chipName}_${cloud}_${buildConfig.product}_sign_${version}`;
-    createFirmwarePackage(chipName, version, outputDir);
+    const outputDir = `out/${firmwarePlatform}_${cloud}_${buildConfig.product}_sign_${version}`;
+    createFirmwarePackage(chipName, version, outputDir, firmwarePlatform);
 }
 
 // Execute the build (dependencies will automatically execute builds for each directory)

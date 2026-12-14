@@ -33,12 +33,14 @@ static struct map_desc bsp_io_desc[] __initdata = {
 		.length = SZ_4,
 		.type = MT_DEVICE_NONSHARED,
 	},
+#if defined(CONFIG_DEBUG_UART_PHYS) && defined(CONFIG_DEBUG_UART_VIRT)
 	{
 		.virtual = CONFIG_DEBUG_UART_VIRT,
 		.pfn = __phys_to_pfn(CONFIG_DEBUG_UART_PHYS), /* uart */
 		.length = SZ_256,
 		.type = MT_DEVICE,
 	},
+#endif
 };
 
 static void __init plat_map_io(void)

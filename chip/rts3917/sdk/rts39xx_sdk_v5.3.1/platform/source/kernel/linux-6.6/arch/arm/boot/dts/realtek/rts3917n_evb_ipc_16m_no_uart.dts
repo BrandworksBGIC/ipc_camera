@@ -1,0 +1,12 @@
+#include "rts3917n_evb_ipc_16m.dts"
+
+/ {
+	chosen {
+		bootargs = "console=ttynull init=/sbin/init psci=enable root=/dev/mtdblock4 rootfstype=squashfs user_debug=31";
+		/delete-property/ stdout-path;
+	};
+};
+
+&uart1 {
+	status = "disabled";
+};

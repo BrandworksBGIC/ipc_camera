@@ -39,9 +39,10 @@ function getSignedTable(chipName) {
  * @param {string} chipName - The chip name
  * @param {string} version - The firmware version
  * @param {string} outputDir - Output directory for the package
+ * @param {string} firmwarePlatform - Directory containing the signed partition images
  */
-function createFirmwarePackage(chipName, version, outputDir) {
-    const partitions = getSignedTable(chipName);
+function createFirmwarePackage(chipName, version, outputDir, firmwarePlatform = chipName) {
+    const partitions = getSignedTable(firmwarePlatform);
 
     // Create package with the selected partition table
     const pkg = partitions.newPackage(chipName, outputDir, "./sign_update_pkg.sh", "ipc_upgrade_key", "ippa");
