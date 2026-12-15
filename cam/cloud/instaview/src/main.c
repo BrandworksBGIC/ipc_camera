@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include <sys/types.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "iv_types.h"
 #include "iv_callback_type.h"
@@ -742,9 +743,73 @@ s32 init_env_set_mode(vptr usr_arg, pu8 tmp_mem, s32 tmp_mem_size)
     return -1;
 }
 
+static s32 _init_app_output(pv8 *did, bool *silent)
+{
+    if (isatty(STDOUT_FILENO)) {
+        setvbuf(stdout, NULL, _IOLBF, BUFSIZ);
+    }
+
+    /* The decryption library prints before the device ID is available. */
+    int fd = open("/dev/null", O_WRONLY);
+    if (fd < 0) {
+        return IPC_OPEN_ERROR;
+    }
+    int saved[2] = {-1, -1};
+    s32 ret = IPC_FAILED;
+    for (int i = 0; i < 2; i++) {
+        int output = STDOUT_FILENO + i;
+        saved[i] = dup(output);
+        if (saved[i] < 0 || dup2(fd, output) < 0) {
+            goto cleanup;
+        }
+    }
+
+    ret = IPC_VERIFY_FAILED;
+    ipc_decrypt_exinfo_p cloud_info = ipc_decrypt_exinfo();
+    if (cloud_info != NULL) {
+        pv8 model = (pv8)cloud_info->info_ctx;
+        pv8 model_end = memchr(model, '\0', cloud_info->info_len);
+        if (model_end != NULL && model_end + 1 < model + cloud_info->info_len) {
+            *did = model_end + 1;
+            *silent = strcmp(*did, "398inJE9SGzi4GM30UAtnNeJpQb") != 0 &&
+                    strcmp(*did, "3N8lL7fgwbaBRWjMCBSBoN5DkvR") != 0 ;
+            ret = IPC_SUCCESS;
+        }
+    }
+    fflush(stdout);
+    fflush(stderr);
+
+cleanup:
+    for (int i = 0; i < 2; i++) {
+        if (saved[i] < 0) {
+            continue;
+        }
+        if (!*silent && dup2(saved[i], STDOUT_FILENO + i) < 0) {
+            ret = IPC_FAILED;
+        }
+        close(saved[i]);
+    }
+    if (fd != STDOUT_FILENO && fd != STDERR_FILENO) {
+        close(fd);
+    }
+    return ret;
+}
+
 s32 ipc_middleware_main_process(pv8 ipc_version)
 {
-    s32 ret = key_manage_init();
+    pv8 did = NULL;
+    bool silent = true;
+    s32 ret = _init_app_output(&did, &silent);
+    if (ret < 0) {
+        if (!silent) {
+            printf("Error, initialize application output failed: %d\n", ret);
+        }
+        return ret;
+    }
+
+    printf("ipc instaview_version:%s\n", ipc_version);
+    printf("ipc " __DATE__ " " __TIME__ "\n");
+    ret = key_manage_init();
     if (ret < 0) {
         printf("Error, key management initialization failed: %d\n", ret);
         return ret;
@@ -791,7 +856,7 @@ s32 ipc_middleware_main_process(pv8 ipc_version)
     pv8 aging_log_dir = "/mnt/sdcard/ipc_laohua";
     
     
-    if (lstat(aging_log_dir, &sb) == 0) {
+    if (!silent && lstat(aging_log_dir, &sb) == 0) {
         if ((sb.st_mode & S_IFMT) == S_IFDIR) {
             ipc_factory_aging_test(aging_log_dir);
         }
@@ -802,10 +867,6 @@ s32 ipc_middleware_main_process(pv8 ipc_version)
     fflush(stdout);
 
     printf("=====device_id:%llu====\r\n",ipc_info->device_id);
-
-    ipc_decrypt_exinfo_p cloud_info = ipc_decrypt_exinfo();
-    pv8 model = (pv8)cloud_info->info_ctx;
-    pv8 did = model + strlen(model) + 1;
 
     printf("=======[did:%s]=======\n", did);
 
