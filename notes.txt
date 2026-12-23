@@ -102,6 +102,14 @@ EMBA tool commandline for firmware scan
 
 sudo ./emba -l ~/log -f /home/bwadmin/github/githubActions/ipc_camera/chip/rts3917/fw/out/rts3917n_instaview_sign_01.00.004-20260921120949/rts3917nall.ippa -p ./scan-profiles/default-scan.emba
 
+Run the below command to get CVE rating output. This command shall be run on the output of SBOM Emba tool(in this case its ~/emba_logss/SBOM/EMBA_cyclonedx_sbom.json)
+
+grype sbom:$HOME/emba_logss/SBOM/EMBA_cyclonedx_sbom.json -o json > grype_cve_report.json
+
+
+
 Analyze report here: /home/bwadmin/log/html-report/index.html
+
+DiD of the devicce which i have at BGIC: 37VH4M59I3XW6DtuGpoY3evIEI3
 
 
