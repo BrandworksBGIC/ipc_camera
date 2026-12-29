@@ -33,7 +33,6 @@ static struct {
     s32 flip_status;
     s32 ircut_status;
     s32 alarm_track_sw;
-    s32 light_sw;
 } _g_device_status;
 
 static struct ipc_bitrate_adjust adjust = {
@@ -191,7 +190,7 @@ int MFG_LedSetColor_Callback(E_LED_COLOR_MODE led, int value) // LED control fun
 {
     s32 ret = -1;
     if (led == LED_COLOR_BLUE) {
-        ret = ipc_plat_api(0)->io_write(IPC_IO_NAME_STATUS_INDICATOR_A, value == 1 ? IPC_IO_VALUE_IS_ACTIVE : IPC_IO_VALUE_IS_INACTIVE);
+        ret = ipc_status_led_write(IPC_STATUS_LED_A, value == 1 ? IPC_IO_VALUE_IS_ACTIVE : IPC_IO_VALUE_IS_INACTIVE);
         if (ret < 0) {
             return ret;
         }
@@ -500,7 +499,6 @@ void MFG_DeinitIRCut()
 
 int MFG_EnableBulb(int light_switch)
 {
-    _g_device_status.light_sw = light_switch;
     ipc_light_force_open(light_switch);
     ipc_handler_write_int("light_switch", light_switch);
     return 0;
@@ -822,7 +820,7 @@ u8 _g_security_light_status;
 
 static s32 set_siren_light(u8 siren_light_sw) // sound and light alarm function, enables indicator B, can flash red and blue lights
 {
-    ipc_plat_api(0)->io_write(IPC_IO_NAME_STATUS_INDICATOR_B, siren_light_sw ? IPC_IO_VALUE_IS_ACTIVE : IPC_IO_VALUE_IS_INACTIVE);
+    ipc_status_led_write(IPC_STATUS_LED_B, siren_light_sw ? IPC_IO_VALUE_IS_ACTIVE : IPC_IO_VALUE_IS_INACTIVE);
     return 0;
 }
 
@@ -861,21 +859,17 @@ int MFG_PtzSetPvcMode(int enable)
     printf("enable:%d\r\n", enable);
     int led_state = -1;
     if (enable) {
-        ipc_alarm_track_sw(0);
-        ipc_light_trigger(0);
+        ipc_env_set_privacy(1);
         ipc_status_led_switch(0);
-        ipc_plat_api(0)->io_write(IPC_IO_NAME_STATUS_INDICATOR_A, IPC_IO_VALUE_IS_INACTIVE);
-        ipc_env_set_mode(IPC_ENV_MODE_DAY);
-        ipc_light_force_open(0);
+        ipc_alarm_track_sw(0);
         __ptz_pos_set_to_up_limit(0);
     } else {
-        ipc_env_set_mode(_g_device_status.ircut_status);
+        ipc_env_set_privacy(0);
         ipc_status_led_switch(1);
         ipc_handler_read_int("led_state", &led_state);
         if (led_state != -1) {
-            ipc_plat_api(0)->io_write(IPC_IO_NAME_STATUS_INDICATOR_A, led_state == 1 ? IPC_IO_VALUE_IS_ACTIVE : IPC_IO_VALUE_IS_INACTIVE);
+            ipc_status_led_write(IPC_STATUS_LED_A, led_state == 1 ? IPC_IO_VALUE_IS_ACTIVE : IPC_IO_VALUE_IS_INACTIVE);
         }
-        ipc_light_force_open(_g_device_status.light_sw);
         __ptz_pos_set_to_up_limit(1);
         ipc_alarm_track_sw(_g_device_status.alarm_track_sw);
     }

@@ -39,6 +39,8 @@ EXAPI void ipc_env_monitor_uninit(u8 is_wait);
  */
 EXAPI void ipc_env_set_mode(ipc_env_mode_e mode);
 
+EXAPI void ipc_env_set_privacy(u8 enable);
+
 /**
  * @brief Triggers the lights to turn on for a certain period (at night, in auto mode)
  *

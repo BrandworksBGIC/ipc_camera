@@ -35,11 +35,11 @@ extern u8 _g_security_light_status;
 static s32 _gh_light_siren_timer_id = -1;
 static void light_siren_off()
 {
-    ipc_plat_api(0)->io_write(IPC_IO_NAME_STATUS_INDICATOR_B, IPC_IO_VALUE_IS_INACTIVE);
+    ipc_status_led_write(IPC_STATUS_LED_B, IPC_IO_VALUE_IS_INACTIVE);
 }
 static void light_siren_on()
 {
-    ipc_plat_api(0)->io_write(IPC_IO_NAME_STATUS_INDICATOR_B, IPC_IO_VALUE_IS_ACTIVE);
+    ipc_status_led_write(IPC_STATUS_LED_B, IPC_IO_VALUE_IS_ACTIVE);
 }
 static s32 light_siren_timer_cb(vptr usr_arg, pu8 tmp_mem, s32 tmp_mem_size)
 {

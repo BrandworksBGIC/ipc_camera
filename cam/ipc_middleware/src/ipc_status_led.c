@@ -2,6 +2,13 @@
 
 #include "ipc_platform_api.h"
 #include "ipc_status_led.h"
+#include <pthread.h>
+
+static pthread_mutex_t _g_led_mutex = PTHREAD_MUTEX_INITIALIZER;
+static const IPC_IO_NAME _g_led_map[] = {
+    [IPC_STATUS_LED_A] = IPC_IO_NAME_STATUS_INDICATOR_A,
+    [IPC_STATUS_LED_B] = IPC_IO_NAME_STATUS_INDICATOR_B,
+};
 
 static struct {
     u8 gorun;     ///< Thread survival control
@@ -23,22 +30,27 @@ static struct {
     },
 }};
 
+s32 ipc_status_led_write(ipc_status_led_e led, u8 sw)
+{
+    if ((u32)led >= IPC_STATUS_LED_NUM)
+        return IPC_INVALID_ARGS;
+
+    pthread_mutex_lock(&_g_led_mutex);
+    s32 ret = 0;
+    if (_gh_sled->master_sw)
+        ret = ipc_plat_api(0)->io_write(_g_led_map[led], sw);
+    pthread_mutex_unlock(&_g_led_mutex);
+    return ret;
+}
+
 static s32 _led_set(s32 led, u8 sw)
 {
     if (_gh_sled->led_ctrl[led].led_sw == sw)
         return 0;
     _gh_sled->led_ctrl[led].led_sw = sw;
 
-    s32 ret          = 0;
-    s32 _g_led_map[] = {
-        [IPC_STATUS_LED_A] = IPC_IO_NAME_STATUS_INDICATOR_A,
-        [IPC_STATUS_LED_B] = IPC_IO_NAME_STATUS_INDICATOR_B,
-    };
-
     ipcdebug("led[%d]=[%d]", led, sw);
-    ret = ipc_plat_api(0)->io_write(_g_led_map[led], _gh_sled->led_ctrl[led].led_sw);
-
-    return ret;
+    return ipc_status_led_write(led, sw);
 }
 
 static void _flashing(void)
@@ -57,7 +69,7 @@ static void _flashing(void)
     s32 sleep_tms = 0;
     s32 min_tms   = 0;
 
-    while (_gh_sled->gorun && _gh_sled->master_sw && !_gh_sled->break_off) { // Survival and enablement and not interrupted
+    while (_gh_sled->gorun && __atomic_load_n(&_gh_sled->master_sw, __ATOMIC_ACQUIRE) && !_gh_sled->break_off) { // Survival and enablement and not interrupted
         min_tms = 250;                                                       // The default maximum granularity is 250ms
         for (led = 0; led < IPC_STATUS_LED_NUM; led++) {                      // Scan all led lights
             if (_gh_sled->led_ctrl[led].led_reset) {                         // led asynchronous reset
@@ -95,7 +107,7 @@ static vptr _pth_status_led(vptr arg)
     s32 led = 0;
     while (_gh_sled->gorun) {
 
-        if (!_gh_sled->master_sw) {
+        if (!__atomic_load_n(&_gh_sled->master_sw, __ATOMIC_ACQUIRE)) {
             for (led = 0; led < IPC_STATUS_LED_NUM; led++) {
                 _led_set(led, 0); // Off state
             }
@@ -141,7 +153,13 @@ void ipc_status_led_set_one(ipc_status_led_ctrl_p ctrl)
 
 void ipc_status_led_switch(u8 sw)
 {
-    _gh_sled->master_sw = !!sw;
+    pthread_mutex_lock(&_g_led_mutex);
+    __atomic_store_n(&_gh_sled->master_sw, !!sw, __ATOMIC_RELEASE);
+    if (!sw) {
+        for (s32 led = 0; led < IPC_STATUS_LED_NUM; led++)
+            ipc_plat_api(0)->io_write(_g_led_map[led], IPC_IO_VALUE_IS_INACTIVE);
+    }
+    pthread_mutex_unlock(&_g_led_mutex);
 }
 
 s32 ipc_status_led_init(void)

@@ -6,6 +6,7 @@
 #include "ipc_factory.h"
 #include "ipc_sensor_light_det.h"
 #include "ipc_decrypt.h"
+#include <pthread.h>
 
 typedef enum {
     IPC_ENV_DAY,    
@@ -13,11 +14,13 @@ typedef enum {
     IPC_ENV_NUM,
 } ipc_env_e;
 
+static pthread_mutex_t _g_light_mutex = PTHREAD_MUTEX_INITIALIZER;
 static struct {
     u8 gorun;                           ///< Thread control
     u8 alive;                           ///< Thread feedback
     u8 env;                             ///< ipc_env_e
     u8 mode;                            ///< ipc_env_mode_e
+    u8 privacy;
     u64 trigger_off_tms;                ///< Time to automatically turn off lights after triggering
     u64 io_effect_tms;                  ///< Time when IO switches that might affect imaging take effect
     s32 food_light_lightness_precent;   ///< Floodlight brightness percentage
@@ -83,8 +86,10 @@ u8 ipc_flip_color(void)
 
 /************** RLED *****************/
 static u8 _g_last_rled = (u8)-1;
-u8 ipc_set_rled(u8 status)
+static u8 _set_rled(u8 status)
 {
+    if (_gh_status->privacy)
+        status = IPC_IO_VALUE_IS_INACTIVE;
     if (_g_last_rled == status)
         return _g_last_rled;
     _g_last_rled              = status;
@@ -93,15 +98,28 @@ u8 ipc_set_rled(u8 status)
     return _g_last_rled;
 }
 
+u8 ipc_set_rled(u8 status)
+{
+    pthread_mutex_lock(&_g_light_mutex);
+    status = _set_rled(status);
+    pthread_mutex_unlock(&_g_light_mutex);
+    return status;
+}
+
 u8 ipc_flip_rled(void)
 {
-    return ipc_set_rled(!_g_last_rled);
+    pthread_mutex_lock(&_g_light_mutex);
+    u8 status = _set_rled(!_g_last_rled);
+    pthread_mutex_unlock(&_g_light_mutex);
+    return status;
 }
 
 /************** BLED *****************/
 static u8 _g_last_bled = (u8)-1;
-u8 ipc_set_bled(u8 status)
+static u8 _set_bled(u8 status)
 {
+    if (_gh_status->privacy)
+        status = IPC_IO_VALUE_IS_INACTIVE;
     if (_g_last_bled == status)
         return _g_last_bled;
     _g_last_bled              = status;
@@ -118,9 +136,20 @@ u8 ipc_set_bled(u8 status)
     return _g_last_bled;
 }
 
+u8 ipc_set_bled(u8 status)
+{
+    pthread_mutex_lock(&_g_light_mutex);
+    status = _set_bled(status);
+    pthread_mutex_unlock(&_g_light_mutex);
+    return status;
+}
+
 u8 ipc_flip_bled(void)
 {
-    return ipc_set_bled(!_g_last_bled);
+    pthread_mutex_lock(&_g_light_mutex);
+    u8 status = _set_bled(!_g_last_bled);
+    pthread_mutex_unlock(&_g_light_mutex);
+    return status;
 }
 
 /************** ENV *****************/
@@ -311,6 +340,12 @@ static void _process_full_color_mode(pu8 bled, pu8 color, s32 is_use_sendet)
 
 static u8 _update_io_status(u64 now_tms, s32 is_use_sendet)
 {
+    pthread_mutex_lock(&_g_light_mutex);
+    u8 mode             = _gh_status->privacy ? IPC_ENV_MODE_DAY : _gh_status->mode;
+    s32 force_open      = _gh_status->privacy ? 0 : _gh_status->force_open_food_or_white_light;
+    u64 trigger_off_tms = _gh_status->trigger_off_tms;
+    pthread_mutex_unlock(&_g_light_mutex);
+
     /* Default parameters */
     u8 ignore_flag = 0;
     u8 rled        = _gh_status->env == IPC_ENV_DAY ? IPC_IO_VALUE_IS_INACTIVE : IPC_IO_VALUE_IS_ACTIVE;
@@ -318,7 +353,7 @@ static u8 _update_io_status(u64 now_tms, s32 is_use_sendet)
     u8 color       = _gh_status->env == IPC_ENV_DAY ? IPC_VIDEO_MODE_DAY : IPC_VIDEO_MODE_NIGHT;
 
     if ((ipc_factory(light_ctrl_mode) == IPC_DUAL_LIGHT) || _gh_status->force_in_dual_light) { /* Dual light source */
-        if ((_gh_status->mode == IPC_ENV_AUTO) && (now_tms < _gh_status->trigger_off_tms)) {
+        if ((mode == IPC_ENV_AUTO) && (now_tms < trigger_off_tms)) {
             rled  = IPC_IO_VALUE_IS_INACTIVE;
             bled  = IPC_IO_VALUE_IS_ACTIVE;
             color = IPC_VIDEO_MODE_NIGHT_FULL_COLOR;
@@ -327,13 +362,13 @@ static u8 _update_io_status(u64 now_tms, s32 is_use_sendet)
         }
     }
 
-    if (_gh_status->mode == IPC_ENV_FULL_COLOR) {
+    if (mode == IPC_ENV_FULL_COLOR) {
         rled  = IPC_IO_VALUE_IS_INACTIVE;
         bled  = IPC_IO_VALUE_IS_ACTIVE;
         color = IPC_VIDEO_MODE_NIGHT_FULL_COLOR;
 
         // Various peculiar forced modes, skip reflection detection to avoid turning lights on or off
-        if (_gh_status->force_open_food_or_white_light == 0) {
+        if (force_open == 0) {
             _process_full_color_mode(&bled, &color, is_use_sendet);
         } else {
             color = _gh_status->env == IPC_ENV_DAY ? IPC_VIDEO_MODE_DAY : IPC_VIDEO_MODE_NIGHT_FULL_COLOR;
@@ -347,46 +382,42 @@ static u8 _update_io_status(u64 now_tms, s32 is_use_sendet)
         bled  = _gh_status->env == IPC_ENV_DAY ? IPC_IO_VALUE_IS_INACTIVE : IPC_IO_VALUE_IS_ACTIVE;
     }
 
-    if (_gh_status->mode == IPC_ENV_MODE_DAY) {
+    if (mode == IPC_ENV_MODE_DAY) {
         rled        = IPC_IO_VALUE_IS_INACTIVE;
         bled        = IPC_IO_VALUE_IS_INACTIVE;
         color       = IPC_VIDEO_MODE_DAY;
         ignore_flag = 1;
-    } else if (_gh_status->mode == IPC_ENV_MODE_NIGHT) {
+    } else if (mode == IPC_ENV_MODE_NIGHT) {
         rled        = IPC_IO_VALUE_IS_ACTIVE;
         bled        = IPC_IO_VALUE_IS_INACTIVE;
         color       = IPC_VIDEO_MODE_NIGHT;
         ignore_flag = 1;
-    } else if (_gh_status->mode == IPC_ENV_WITH_NO_INFRARED) {
+    } else if (mode == IPC_ENV_WITH_NO_INFRARED) {
         rled = IPC_IO_VALUE_IS_INACTIVE;
         bled = IPC_IO_VALUE_IS_INACTIVE;
     }
 
-    if (_gh_status->force_open_food_or_white_light == 1) {
+    if (force_open == 1) {
         rled        = IPC_IO_VALUE_IS_INACTIVE;
         bled        = IPC_IO_VALUE_IS_ACTIVE;
         color       = IPC_VIDEO_MODE_NIGHT_FULL_COLOR;
         ignore_flag = 1;
-    } else if (_gh_status->force_open_food_or_white_light == 2) {
+    } else if (force_open == 2) {
         if (color == IPC_VIDEO_MODE_NIGHT_FULL_COLOR) {
             bled = IPC_IO_VALUE_IS_INACTIVE;
         }
-    } else if (_gh_status->force_open_food_or_white_light == -1) {
+    } else if (force_open == -1) {
         bled = IPC_IO_VALUE_IS_INACTIVE;
     }
 
-    static u8 last_rled  = -1;
-    static u8 last_bled  = -1;
-    static u8 last_color = -1;
-    u8 ircut             = 0;
-    if (last_rled == rled && last_bled == bled && last_color == color) { 
+    pthread_mutex_lock(&_g_light_mutex);
+    u8 unchanged = _g_last_rled == rled && _g_last_bled == bled && _g_last_color == color;
+    pthread_mutex_unlock(&_g_light_mutex);
+    if (unchanged) {
         return ignore_flag;
     }
-    last_rled  = rled;
-    last_bled  = bled;
-    last_color = color;
 
-    ircut = color == IPC_VIDEO_MODE_NIGHT ? IPC_IO_VALUE_IS_INACTIVE : IPC_IO_VALUE_IS_ACTIVE;
+    u8 ircut = color == IPC_VIDEO_MODE_NIGHT ? IPC_IO_VALUE_IS_INACTIVE : IPC_IO_VALUE_IS_ACTIVE;
 
     ipc_set_color(color);
     ipc_set_ircut(ircut);
@@ -397,7 +428,7 @@ static u8 _update_io_status(u64 now_tms, s32 is_use_sendet)
     ipcdebug("rled : %d", rled);
     ipcdebug("color: %d", color);
     ipcdebug("bled : %d", bled);
-    ipcdebug("trigger light: %d", now_tms < _gh_status->trigger_off_tms);
+    ipcdebug("trigger light: %d", now_tms < trigger_off_tms);
 
     return ignore_flag;
 }
@@ -492,7 +523,10 @@ static vptr _pth_sensor_env_listen(vptr arg)
 
         ipc_plat_api(0)->video_ctrl(0, IPC_VIDEO_CTRL_CMD_GET_AE_EXP_STATUS, &status);
 
-        switch (_gh_status->mode) {
+        pthread_mutex_lock(&_g_light_mutex);
+        u8 mode = _gh_status->privacy ? IPC_ENV_MODE_DAY : _gh_status->mode;
+        pthread_mutex_unlock(&_g_light_mutex);
+        switch (mode) {
             case IPC_ENV_MODE_NIGHT:
                 det_mode = IPC_SL_DET_NIGHT_MODE_WITH_INFRARED_ON;
                 break;
@@ -540,7 +574,7 @@ static vptr _pth_sensor_env_listen(vptr arg)
         // without conducting further statistics collection
         ignore_flag = _update_io_status(ipc_mono_tms(), 1);
 
-        ipctrace("%s:ignore_flag:%d env %d : mode %d\n", __func__, ignore_flag, _gh_status->env, _gh_status->mode);
+        ipctrace("%s:ignore_flag:%d env %d : mode %d\n", __func__, ignore_flag, _gh_status->env, mode);
     }
 
     _gh_status->alive = 0;
@@ -674,21 +708,38 @@ void ipc_light_trigger(unsigned int sec)
 {
     ipcdebug("%s env[%d] delay[%u]\n", __FUNCTION__, _gh_status->env, sec);
 
-    if (_gh_status->env == IPC_ENV_NIGHT) {
+    pthread_mutex_lock(&_g_light_mutex);
+    if (!_gh_status->privacy && _gh_status->env == IPC_ENV_NIGHT) {
         // coverity[OVERFLOW_BEFORE_WIDEN :SUPPRESS]
         _gh_status->trigger_off_tms = ipc_mono_tms() + (u64)sec * 1000; // Current time + trigger light-on time = turn-off time
     } else if (sec == 0) {                                            // In daytime, allow clearing the trigger light-on time
         _gh_status->trigger_off_tms = 0;
     }
+    pthread_mutex_unlock(&_g_light_mutex);
+}
+
+void ipc_env_set_privacy(u8 enable)
+{
+    pthread_mutex_lock(&_g_light_mutex);
+    _gh_status->privacy              = !!enable;
+    _gh_status->trigger_off_tms      = 0;
+    _gh_status->full_color_mode_flag = 0;
+    if (enable) {
+        _set_rled(IPC_IO_VALUE_IS_INACTIVE);
+        _set_bled(IPC_IO_VALUE_IS_INACTIVE);
+    }
+    pthread_mutex_unlock(&_g_light_mutex);
 }
 
 void ipc_env_set_mode(ipc_env_mode_e mode)
 {
     if (mode >= IPC_ENV_MODE_NUM)
         return;
+    pthread_mutex_lock(&_g_light_mutex);
     _gh_status->mode                 = mode;
     _gh_status->trigger_off_tms      = 0; // Turn off lights when changing modes
     _gh_status->full_color_mode_flag = 0;
+    pthread_mutex_unlock(&_g_light_mutex);
 }
 
 s32 ipc_env_monitor_init(ipc_env_mode_e mode)
@@ -743,16 +794,23 @@ void ipc_env_monitor_uninit(u8 is_wait)
 
 void ipc_light_set_lightness(s32 lightness_percent)
 {
-    if (_gh_status->food_light_lightness_precent == lightness_percent) return ;
+    pthread_mutex_lock(&_g_light_mutex);
+    if (_gh_status->food_light_lightness_precent == lightness_percent) {
+        pthread_mutex_unlock(&_g_light_mutex);
+        return;
+    }
 
     _gh_status->food_light_lightness_precent = lightness_percent;
-    if (_g_last_bled) {
+    if (!_gh_status->privacy && _g_last_bled) {
         _gh_status->io_effect_tms = ipc_mono_tms();
         ipc_plat_api(0)->io_write(IPC_IO_NAME_FLOOD_LIGHT, _gh_status->food_light_lightness_precent);
     }
+    pthread_mutex_unlock(&_g_light_mutex);
 }
 
 void ipc_light_force_open(s32 is_open)
 {
+    pthread_mutex_lock(&_g_light_mutex);
     _gh_status->force_open_food_or_white_light = is_open;
+    pthread_mutex_unlock(&_g_light_mutex);
 }

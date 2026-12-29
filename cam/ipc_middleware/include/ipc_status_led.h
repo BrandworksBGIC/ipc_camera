@@ -64,6 +64,8 @@ EXAPI void ipc_status_led_set_all(ipc_status_led_ctrl_p ctrls, u32 ctrl_num);
  */
 EXAPI void ipc_status_led_switch(u8 sw);
 
+EXAPI s32 ipc_status_led_write(ipc_status_led_e led, u8 sw);
+
 #ifdef __cplusplus
 }
 #endif
