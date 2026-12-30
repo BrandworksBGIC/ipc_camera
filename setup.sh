@@ -43,7 +43,7 @@ export IPC_CAM_ROOT="$PROJECT_DIR"
 export JMAKE_CFLAGS="-I$(pwd)/cam/include/"
 
 export HSM_SERVER_IP='127.0.0.1'
-export HSM_TOKEN='dc2bb143a28832603da0f176aba237f94698d656f3c43525cff186b2de947166'
+export HSM_TOKEN='2038ab5f1fe2b6e55f33bd304597d6280a059c5f0ac2b895b570150f861aca37'
 
 echo "IPC Camera development environment configured"
 echo "Project root: $PROJECT_DIR"

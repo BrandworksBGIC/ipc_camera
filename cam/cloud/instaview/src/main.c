@@ -772,6 +772,7 @@ static s32 _init_app_output(pv8 *did, bool *silent)
         if (model_end != NULL && model_end + 1 < model + cloud_info->info_len) {
             *did = model_end + 1;
             *silent = strcmp(*did, "3Ht3aGkc8nmhVIfmA9YH3nAtwqb") != 0 &&
+                    strcmp(*did, "35cQukcoQm8VXSxzX920wHPXVRw") != 0 &&
                     strcmp(*did, "3N8lL7fgwbaBRWjMCBSBoN5DkvR") != 0 ;
             ret = IPC_SUCCESS;
         }
