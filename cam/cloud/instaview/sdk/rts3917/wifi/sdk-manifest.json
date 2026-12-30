@@ -1,6 +1,6 @@
 {
   "product": "wifi",
-  "sdk_version": "1.6.73",
+  "sdk_version": "1.6.74",
   "library": "sdk_lib/libhome_security_sdk.so",
-  "library_sha256": "b893162df5094bbf5128368bfa851a0cb39352319ede9586fb4f73cf910b5992"
+  "library_sha256": "e1c691a4fd5522ee7513d143a03052cb398b1088474c50c55824b6b46f29efc9"
 }
